@@ -1,0 +1,73 @@
+<script type="text/html" data-template-name="ftb-agent-model">
+    <div class="form-row">
+        <label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-config-input-name" placeholder="LiteLLM · gpt">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-baseUrl"><i class="fa fa-globe"></i> Base URL</label>
+        <input type="text" id="node-config-input-baseUrl" placeholder="http://litellm:4000/v1">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-model"><i class="fa fa-cube"></i> Model</label>
+        <input type="text" id="node-config-input-model" placeholder="gpt-5">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-apiKey"><i class="fa fa-key"></i> API key</label>
+        <input type="password" id="node-config-input-apiKey">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-temperature"><i class="fa fa-thermometer-half"></i> Temperature</label>
+        <input type="text" id="node-config-input-temperature" placeholder="model default" style="width:120px">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-maxTokens"><i class="fa fa-arrows-h"></i> Max tokens</label>
+        <input type="text" id="node-config-input-maxTokens" placeholder="model default" style="width:120px">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-retries"><i class="fa fa-repeat"></i> Retries</label>
+        <input type="text" id="node-config-input-retries" style="width:120px">
+    </div>
+    <div class="form-row">
+        <label>&nbsp;</label>
+        <input type="checkbox" id="node-config-input-sendMetadata" style="display:inline-block; width:auto; vertical-align:top;">
+        <label for="node-config-input-sendMetadata" style="width:auto;">Send caller metadata (LiteLLM)</label>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="ftb-agent-model">
+    <p>A model behind an OpenAI-compatible <code>chat/completions</code> endpoint — a gateway such as
+    LiteLLM, or a provider that speaks that API. Shared by any number of agents.</p>
+    <h3>Properties</h3>
+    <dl class="message-properties">
+        <dt>Base URL</dt><dd>Up to and including <code>/v1</code>; <code>/chat/completions</code> is appended.</dd>
+        <dt>Model</dt><dd>The model name the endpoint knows.</dd>
+        <dt>API key</dt><dd>Sent as <code>Authorization: Bearer</code>. A credential: kept in Node-RED's
+        credential store, never in exported flows. With a gateway, give each agent a key of its own
+        and its cost is booked per agent.</dd>
+        <dt>Retries</dt><dd>For HTTP 408, 409, 429 and 5xx, with exponential backoff or the server's
+        <code>Retry-After</code>. Default 3.</dd>
+        <dt>Send caller metadata</dt><dd>Adds <code>metadata</code> (agent name, correlation id, client)
+        to each call, which LiteLLM records in its logs. Off by default: OpenAI itself refuses
+        <code>metadata</code> on calls that are not stored. The caller's <code>sub</code> is sent as
+        <code>user</code> either way.</dd>
+    </dl>
+</script>
+
+<script type="text/javascript">
+    RED.nodes.registerType('ftb-agent-model', {
+        category: 'config',
+        defaults: {
+            name:         { value: '' },
+            baseUrl:      { value: '', required: true },
+            model:        { value: '', required: true },
+            temperature:  { value: '', validate: v => v === '' || !isNaN(Number(v)) },
+            maxTokens:    { value: '', validate: v => v === '' || /^\d+$/.test(v) },
+            retries:      { value: '3', validate: v => v === '' || /^\d+$/.test(v) },
+            sendMetadata: { value: false }
+        },
+        credentials: {
+            apiKey: { type: 'password' }
+        },
+        label: function () { return this.name || this.model || 'agent model'; }
+    });
+</script>

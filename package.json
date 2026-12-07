@@ -1,0 +1,62 @@
+{
+  "name": "@frtnbach/node-red-contrib-agents",
+  "version": "0.1.0",
+  "description": "LLM agent nodes for Node-RED: an agent loop against any OpenAI-compatible endpoint (LiteLLM and the like), remote MCP servers as tools, the MCP tools of this Node-RED in-process, and session memory in the context store. No SDKs, no LangChain.",
+  "keywords": [
+    "node-red",
+    "agent",
+    "llm",
+    "mcp",
+    "model-context-protocol",
+    "litellm",
+    "ai"
+  ],
+  "author": "Fredrik Furtenbach",
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/flic/node-red-contrib-agents.git"
+  },
+  "bugs": {
+    "url": "https://github.com/flic/node-red-contrib-agents/issues"
+  },
+  "homepage": "https://github.com/flic/node-red-contrib-agents#readme",
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "nodes/",
+    "lib/",
+    "examples/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "eslint nodes lib test && mocha \"test/**/*.test.js\"",
+    "lint": "eslint nodes lib test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "node-red": {
+    "version": ">=4.0.0",
+    "nodes": {
+      "ftb-agent-model": "nodes/agent-model.js",
+      "ftb-mcp-client": "nodes/mcp-client.js",
+      "ftb-agent": "nodes/agent.js"
+    }
+  },
+  "peerDependencies": {
+    "@frtnbach/node-red-contrib-mcp-server": ">=3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@frtnbach/node-red-contrib-mcp-server": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "eslint": "^10.8.1",
+    "globals": "^17.11.0",
+    "mocha": "^10.7.3"
+  }
+}

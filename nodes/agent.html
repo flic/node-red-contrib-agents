@@ -1,0 +1,241 @@
+<script type="text/html" data-template-name="ftb-agent">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="platform agent">
+    </div>
+    <div class="form-row">
+        <label for="node-input-model"><i class="fa fa-cube"></i> Model</label>
+        <input type="text" id="node-input-model">
+    </div>
+    <div class="form-row" style="margin-bottom:0;">
+        <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
+    </div>
+    <div class="form-row">
+        <textarea id="node-input-instructions" rows="12" style="width:100%; font-family:monospace; font-size:12px; resize:vertical;"></textarea>
+    </div>
+    <div class="form-row" style="margin-bottom:0;">
+        <label><i class="fa fa-wrench"></i> Tools</label>
+    </div>
+    <div class="form-row node-input-sources-container-row">
+        <ol id="node-input-sources-container"></ol>
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-input"><i class="fa fa-sign-in"></i> Input</label>
+        <input type="text" id="node-input-input" style="width:70%">
+        <input type="hidden" id="node-input-inputType">
+    </div>
+    <div class="form-row">
+        <label for="node-input-session"><i class="fa fa-comments-o"></i> Session</label>
+        <input type="text" id="node-input-session" style="width:70%">
+        <input type="hidden" id="node-input-sessionType">
+    </div>
+    <div class="form-row">
+        <label for="node-input-memory"><i class="fa fa-history"></i> Memory</label>
+        <select id="node-input-memory" style="width:70%">
+            <option value="answers">questions and answers</option>
+            <option value="full">full (with tool calls and results)</option>
+            <option value="off">off</option>
+        </select>
+    </div>
+    <div class="form-row ftb-agent-memory">
+        <label for="node-input-maxTurns">&nbsp;&nbsp;Turns kept</label>
+        <input type="text" id="node-input-maxTurns" style="width:60px">
+        <label for="node-input-ttlHours" style="width:auto; margin-left:12px;">Forget after (h)</label>
+        <input type="text" id="node-input-ttlHours" style="width:60px">
+    </div>
+    <div class="form-row ftb-agent-memory">
+        <label for="node-input-memoryStore">&nbsp;&nbsp;Context store</label>
+        <input type="text" id="node-input-memoryStore" placeholder="default" style="width:150px">
+    </div>
+    <div class="form-row">
+        <label for="node-input-maxSteps"><i class="fa fa-step-forward"></i> Max steps</label>
+        <input type="text" id="node-input-maxSteps" style="width:60px">
+        <label for="node-input-timeout" style="width:auto; margin-left:12px;">Timeout (s)</label>
+        <input type="text" id="node-input-timeout" style="width:60px">
+    </div>
+    <div class="form-row">
+        <label for="node-input-capChars"><i class="fa fa-scissors"></i> Cap results</label>
+        <input type="text" id="node-input-capChars" style="width:90px"> characters
+    </div>
+    <div class="form-row">
+        <label for="node-input-timeZone"><i class="fa fa-clock-o"></i> Time zone</label>
+        <input type="text" id="node-input-timeZone" placeholder="system" style="width:150px">
+        <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top; margin-left:12px;">
+        <label for="node-input-prefixTime" style="width:auto;">State the time first</label>
+    </div>
+    <div class="form-row">
+        <label for="node-input-onError"><i class="fa fa-exclamation-triangle"></i> On error</label>
+        <select id="node-input-onError" style="width:70%">
+            <option value="output">answer with the reason on output 1</option>
+            <option value="catch">raise to a Catch node</option>
+        </select>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="ftb-agent">
+    <p>An LLM agent: the input goes to the model with the instructions, the model calls tools until it
+    can answer, and the answer comes out. The message passes through, so <code>MCP In → agent →
+    MCP Out</code> exposes the agent as an MCP tool.</p>
+
+    <h3>Inputs</h3>
+    <dl class="message-properties">
+        <dt>payload <span class="property-type">string | object</span></dt>
+        <dd>The question (the <strong>Input</strong> property). An object answers its first field among
+        <code>text</code>, <code>question</code>, <code>input</code>, <code>message</code>,
+        <code>prompt</code>, <code>query</code> — so the arguments from MCP In can come straight in.</dd>
+        <dt class="optional">sessionId <span class="property-type">string</span></dt>
+        <dd>The <strong>Session</strong> property. Turns with the same id share memory. Without one,
+        each message is a conversation of its own.</dd>
+        <dt class="optional">jwtClaims <span class="property-type">object</span></dt>
+        <dd>The caller, as MCP In passes it on with <em>Expose claims</em>. <code>sub</code> goes to the
+        model endpoint as <code>user</code>, to <code>{{user}}</code> in the instructions, and on to
+        local tools. Memory is kept per <code>sub</code>: one caller cannot read another's session by
+        using its id.</dd>
+        <dt class="optional">context <span class="property-type">string | object</span></dt>
+        <dd>Filled into <code>{{context}}</code>: knowledge a flow looked up before the agent runs.</dd>
+        <dt class="optional">correlationId <span class="property-type">string</span></dt>
+        <dd>Carried through to the output and the model call's metadata; <code>_msgid</code> otherwise.</dd>
+    </dl>
+
+    <h3>Outputs</h3>
+    <ol class="node-ports">
+        <li>Answer
+            <dl class="message-properties">
+                <dt>payload <span class="property-type">string</span></dt><dd>The answer.</dd>
+                <dt>agent <span class="property-type">object</span></dt>
+                <dd><code>modelCalls</code>, <code>toolCalls</code> (tool, ok, truncated, chars, ms — never
+                arguments or results), <code>usage</code>, <code>stepLimitReached</code>,
+                <code>durationMs</code>, and <code>error</code> when it failed.</dd>
+            </dl>
+        </li>
+        <li>Progress: one message per tool call, <code>{ label, tool, step }</code>, without arguments.</li>
+    </ol>
+
+    <h3>Instructions</h3>
+    <p>Placeholders: <code>{{now}}</code>, <code>{{date}}</code>, <code>{{time}}</code>,
+    <code>{{weekday}}</code>, <code>{{timezone}}</code>, <code>{{user}}</code>, <code>{{context}}</code>.
+    <strong>State the time first</strong> adds one line with the current time ahead of them.</p>
+
+    <h3>Tools</h3>
+    <p>Each row is a source and a filter. <strong>MCP client</strong> is a remote server;
+    <strong>Local MCP server</strong> is an MCP Server node in this Node-RED, whose tools are called
+    in-process like MCP Call does — so another agent behind MCP In on that server is a tool here, and
+    runs with its own model, instructions and tools. The filter takes names or globs, comma-separated,
+    with <code>!</code> to exclude: <code>mcp_tool_*</code>, <code>!delete_*</code>. Empty takes all.</p>
+    <p>Local tools are not gated: the claim gates of the MCP Server guard its HTTP route, and this
+    path enters behind it, as MCP Call does. Choose with the filter what an agent may reach. An agent
+    that would reach itself through a local tool is refused, as is nesting deeper than 5.</p>
+
+    <h3>Limits</h3>
+    <dl class="message-properties">
+        <dt>Max steps</dt><dd>Rounds of tool calls (default 10). At the limit the model answers once
+        more with tools switched off, from what it found.</dd>
+        <dt>Cap results</dt><dd>A tool result longer than this is cut, with a note asking the model to
+        narrow the call (default 40 000; 0 is no cap).</dd>
+        <dt>Timeout</dt><dd>For the whole run, default 120 s. An MCP In in front needs a timeout at least
+        as long.</dd>
+    </dl>
+
+    <h3>Memory</h3>
+    <p>Kept in the node's context, in the store named (the default store if empty). Use a persistent
+    store (<code>localfilesystem</code>) for memory that survives a restart. <em>Questions and
+    answers</em> keeps the conversation and not the tool results, which keeps the prompt small;
+    <em>full</em> keeps everything.</p>
+</script>
+
+<script type="text/javascript">
+(function () {
+    function configOptions(type) {
+        const list = [];
+        RED.nodes.eachConfig(function (n) {
+            if (n.type === type) list.push({ id: n.id, label: n.name || n.url || n.path || n.id });
+        });
+        return list;
+    }
+
+    RED.nodes.registerType('ftb-agent', {
+        category: 'AI agents',
+        color: '#c0deed',
+        defaults: {
+            name:         { value: '' },
+            model:        { value: '', type: 'ftb-agent-model', required: true },
+            instructions: { value: '' },
+            sources:      { value: [] },
+            input:        { value: 'payload' },
+            inputType:    { value: 'msg' },
+            session:      { value: 'sessionId' },
+            sessionType:  { value: 'msg' },
+            memory:       { value: 'answers' },
+            maxTurns:     { value: '20', validate: v => v === '' || /^\d+$/.test(v) },
+            ttlHours:     { value: '168', validate: v => v === '' || /^\d+$/.test(v) },
+            memoryStore:  { value: '' },
+            maxSteps:     { value: '10', validate: v => v === '' || /^\d+$/.test(v) },
+            timeout:      { value: '120', validate: v => v === '' || /^\d+$/.test(v) },
+            capChars:     { value: '40000', validate: v => v === '' || /^\d+$/.test(v) },
+            timeZone:     { value: '' },
+            prefixTime:   { value: true },
+            onError:      { value: 'output' }
+        },
+        inputs: 1,
+        outputs: 2,
+        outputLabels: ['answer', 'progress'],
+        icon: 'font-awesome/fa-user-circle-o',
+        label: function () { return this.name || 'agent'; },
+        oneditprepare: function () {
+            const node = this;
+            $('#node-input-input').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str'],
+                typeField: '#node-input-inputType' });
+            $('#node-input-session').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str',
+                { value: 'none', label: 'none', hasValue: false }], typeField: '#node-input-sessionType' });
+
+            const toggleMemory = () => $('.ftb-agent-memory').toggle($('#node-input-memory').val() !== 'off');
+            $('#node-input-memory').on('change', toggleMemory);
+            toggleMemory();
+
+            const remote = configOptions('ftb-mcp-client');
+            const local = configOptions('ftb-mcp-server');
+
+            $('#node-input-sources-container').css('min-height', '120px').editableList({
+                addItem: function (row, index, data) {
+                    const kind = $('<select style="width:30%; margin-right:6px;">')
+                        .append('<option value="mcp">MCP client</option>')
+                        .append('<option value="local">Local MCP server</option>')
+                        .appendTo(row);
+                    const target = $('<select style="width:30%; margin-right:6px;">').appendTo(row);
+                    const filter = $('<input type="text" placeholder="filter: all tools" style="width:calc(40% - 20px);">')
+                        .appendTo(row);
+                    const fill = () => {
+                        const opts = kind.val() === 'local' ? local : remote;
+                        target.empty();
+                        if (!opts.length) target.append($('<option value="">').text('— none defined —'));
+                        opts.forEach(o => target.append($('<option>').val(o.id).text(o.label)));
+                        if (data.node) target.val(data.node);
+                    };
+                    kind.val(data.kind || 'mcp').on('change', fill);
+                    fill();
+                    filter.val(data.filter || '');
+                    row.data('fields', { kind, target, filter });
+                },
+                removable: true,
+                sortable: true
+            });
+            (node.sources || []).forEach(s => $('#node-input-sources-container').editableList('addItem', s));
+        },
+        oneditsave: function () {
+            const sources = [];
+            $('#node-input-sources-container').editableList('items').each(function () {
+                const f = $(this).data('fields');
+                if (f && f.target.val()) sources.push({ kind: f.kind.val(), node: f.target.val(), filter: f.filter.val().trim() });
+            });
+            this.sources = sources;
+        },
+        oneditresize: function (size) {
+            const rows = $('#dialog-form>div:not(.node-input-sources-container-row)');
+            let height = size.height;
+            rows.each(function () { height -= $(this).outerHeight(true); });
+            $('#node-input-sources-container').editableList('height', Math.max(120, Math.min(height, 240)));
+        }
+    });
+})();
+</script>
