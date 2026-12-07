@@ -46,8 +46,9 @@
         and its cost is booked per agent.</dd>
         <dt>Retries</dt><dd>For HTTP 408, 409, 429 and 5xx, with exponential backoff or the server's
         <code>Retry-After</code>. Default 3.</dd>
-        <dt>Send caller metadata</dt><dd>Adds <code>metadata</code> (agent name, correlation id, client)
-        to each call, which LiteLLM records in its logs. Off by default: OpenAI itself refuses
+        <dt>Send caller metadata</dt><dd>Adds the agent name, correlation id and client to each call as
+        LiteLLM's <code>metadata.spend_logs_metadata</code>, and the tag <code>agent:&lt;name&gt;</code>,
+        both of which LiteLLM records in its spend logs. Off by default: OpenAI itself refuses
         <code>metadata</code> on calls that are not stored. The caller's <code>sub</code> is sent as
         <code>user</code> either way.</dd>
     </dl>

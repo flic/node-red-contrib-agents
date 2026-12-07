@@ -21,15 +21,15 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
 ## Nodes
 
 - **Agent model** (`ftb-agent-model`, config): base URL, model, API key (a credential), temperature,
-  max tokens, retries. *Send caller metadata* adds `metadata` (agent, correlation id, client) for
-  LiteLLM's logs. It is off by default, because OpenAI itself refuses `metadata` on calls that are
+  max tokens, retries. *Send caller metadata* adds the agent, correlation id and client to
+  LiteLLM's spend logs (`metadata.spend_logs_metadata`), and tags the call `agent:<name>`. It is off by default, because OpenAI itself refuses `metadata` on calls that are
   not stored.
 - **MCP client** (`ftb-mcp-client`, config): a remote MCP server over Streamable HTTP.
   - **Headers** is a JSON object stored as a credential. `${NAME}` in a value is replaced by the
     environment variable `NAME`.
   - Tools only: no resources, prompts, sampling or server requests.
   - No OAuth client. Put the servers behind a gateway that holds their credentials.
-- **Agent** (`ftb-agent`): instructions, tool sources, limits and memory.
+- **LLM-Agent** (`ftb-agent`): instructions, tool sources, limits and memory.
   - Output 1 is the answer, with the incoming message passed through.
   - Output 2 sends one progress message per tool call, without arguments.
 
@@ -49,7 +49,7 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
 3. **Agent:**
    - The model.
    - The instructions.
-   - One tool row: *MCP client*, with the filter `mcp_tool_*`.
+   - *MCP client*: the gateway, with the filter `mcp_tool_*`.
 4. **Expose the agent as an MCP tool** with nodes from node-red-contrib-mcp-server:
    - **MCP In:**
      - parameters `{ "question": string, "session": string }`;
@@ -79,8 +79,12 @@ default) is cut, with a note asking the model to narrow the call. An unfiltered 
 over 200 000 tokens when we measured it.
 
 **Instructions are a template.**
-- Placeholders: `{{now}}`, `{{date}}`, `{{time}}`, `{{weekday}}`, `{{timezone}}`, `{{user}}`
-  (the caller's `sub`) and `{{context}}` (`msg.context`, for knowledge a flow looks up first).
+- The node fills the placeholders at the start of each run. This is not Node-RED's Mustache, and
+  `msg` properties are not available.
+- Placeholders: `{{now}}` (`2026-12-07 14:05`), `{{date}}`, `{{time}}`, `{{weekday}}`,
+  `{{timezone}}`, `{{user}}` (the caller's `sub`) and `{{context}}` (`msg.context`, for knowledge a
+  flow looks up first). An unknown placeholder is left as written.
+- Times come from the server clock in the system time zone (`TZ`).
 - *State the time first* puts the current time ahead of the instructions.
 
 **The caller's identity.** With *Expose claims* on MCP In, `msg.jwtClaims` reaches the agent:
@@ -94,13 +98,15 @@ onto the output.
 
 ### Tool sources
 
-Each row in **Tools** is one source plus a filter. A filter is a comma-separated list of names or
+An agent has two tool sources, each with a filter: one **MCP client** and one **Local tools**
+(an MCP Server node). Both are ordinary config properties, so Node-RED tracks them as used by the
+agent and includes them in exports. A filter is a comma-separated list of names or
 globs, with `!` to exclude, for example `mcp_tool_*` or `list_*, !list_secrets`. An empty filter
 takes every tool.
 
-- **MCP client:** a remote server. A source that cannot be listed is skipped with a warning, and the
+- **MCP client:** a remote server, typically a gateway. A source that cannot be listed is skipped with a warning, and the
   agent runs without it.
-- **Local MCP server:** an MCP Server node in this Node-RED. Its tools are called in-process, the way
+- **Local tools:** an MCP Server node in this Node-RED. Its tools are called in-process, the way
   MCP Call does it, without HTTP or a token.
 
 **Specialists.** An agent exposed through MCP In on a local server is a tool for every other agent.
@@ -127,8 +133,10 @@ may reach.
 - **Turns kept** limits the window, and **Forget after** removes sessions nobody has used.
 - History broken by a crash in the middle of a turn is repaired before the next call. A tool call
   without a result would otherwise make the provider refuse the history.
-- The memory lives in the node's context, in the store you name. Use a persistent store
-  (`localfilesystem`) if memory should survive a restart.
+- The memory lives in the node's context, in the store chosen from the list (the stores in
+  `contextStorage` in settings.js), under `session:<sub>:<session>`. It shows in the editor's
+  Context sidebar like any node context. Use a persistent store (`localfilesystem`) if memory
+  should survive a restart.
 
 ## Not included (yet)
 
@@ -146,8 +154,7 @@ may reach.
 
 ## Caveats
 
-- The config nodes chosen under **Tools** are referenced by id in a list. Node-RED does not track
-  them as dependencies of the agent, so include them yourself when you export a flow.
+- One MCP client per agent. Put several servers behind a gateway.
 - Two messages with the same session at the same time both read the same history, and the one that
   finishes last wins.
 

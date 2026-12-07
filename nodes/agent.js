@@ -87,19 +87,24 @@ module.exports = function (RED) {
             ttlMs: (config.ttlHours === '' || config.ttlHours === undefined ? 168 : Number(config.ttlHours)) * 3600 * 1000
         });
 
+        // Two tool sources, each a config property of its own so that Node-RED counts the agent as a
+        // user of the config node (a list of ids is invisible to it, and the editor offered the
+        // client for deletion as unused).
         const sources = [];
-        for (const s of Array.isArray(config.sources) ? config.sources : []) {
-            const target = RED.nodes.getNode(s.node);
-            if (!target) {
-                node.warn('Tool source ' + s.node + ' is not deployed; the agent runs without it.');
-                continue;
-            }
-            if (s.kind === 'local') {
-                if (typeof target.callTool !== 'function') { node.warn('Tool source ' + s.node + ' is not an MCP server node.'); continue; }
-                sources.push(localSource(target, s.filter, 'local:' + (target.name || s.node)));
+        if (config.mcpClient) {
+            const client = RED.nodes.getNode(config.mcpClient);
+            if (!client || typeof client.listTools !== 'function') {
+                node.warn('MCP client ' + config.mcpClient + ' is not deployed; the agent runs without it.');
             } else {
-                if (typeof target.listTools !== 'function') { node.warn('Tool source ' + s.node + ' is not an MCP client node.'); continue; }
-                sources.push(remoteSource(target, s.filter));
+                sources.push(remoteSource(client, config.mcpFilter));
+            }
+        }
+        if (config.localServer) {
+            const server = RED.nodes.getNode(config.localServer);
+            if (!server || typeof server.callTool !== 'function') {
+                node.warn('MCP server ' + config.localServer + ' is not deployed; the agent runs without its tools.');
+            } else {
+                sources.push(localSource(server, config.localFilter, 'local:' + (server.name || config.localServer)));
             }
         }
 
@@ -156,7 +161,6 @@ module.exports = function (RED) {
 
                 const history = sessions && memoryKey ? await sessions.load(memoryKey) : [];
                 const system = buildSystemPrompt(config.instructions || '', {
-                    timeZone: config.timeZone || undefined,
                     user: claims && claims.sub,
                     context: msg.context,
                     prefixTime: config.prefixTime !== false

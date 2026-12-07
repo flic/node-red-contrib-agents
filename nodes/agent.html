@@ -13,11 +13,15 @@
     <div class="form-row">
         <textarea id="node-input-instructions" rows="12" style="width:100%; font-family:monospace; font-size:12px; resize:vertical;"></textarea>
     </div>
-    <div class="form-row" style="margin-bottom:0;">
-        <label><i class="fa fa-wrench"></i> Tools</label>
+    <div class="form-row">
+        <label for="node-input-mcpClient"><i class="fa fa-wrench"></i> MCP client</label>
+        <input type="text" id="node-input-mcpClient" style="width:calc(70% - 160px)">
+        <input type="text" id="node-input-mcpFilter" placeholder="filter: all tools" style="width:150px">
     </div>
-    <div class="form-row node-input-sources-container-row">
-        <ol id="node-input-sources-container"></ol>
+    <div class="form-row">
+        <label for="node-input-localServer"><i class="fa fa-wrench"></i> Local tools</label>
+        <input type="text" id="node-input-localServer" style="width:calc(70% - 160px)">
+        <input type="text" id="node-input-localFilter" placeholder="filter: all tools" style="width:150px">
     </div>
 
     <div class="form-row">
@@ -46,7 +50,7 @@
     </div>
     <div class="form-row ftb-agent-memory">
         <label for="node-input-memoryStore">&nbsp;&nbsp;Context store</label>
-        <input type="text" id="node-input-memoryStore" placeholder="default" style="width:150px">
+        <select id="node-input-memoryStore" style="width:150px"></select>
     </div>
     <div class="form-row">
         <label for="node-input-maxSteps"><i class="fa fa-step-forward"></i> Max steps</label>
@@ -59,9 +63,8 @@
         <input type="text" id="node-input-capChars" style="width:90px"> characters
     </div>
     <div class="form-row">
-        <label for="node-input-timeZone"><i class="fa fa-clock-o"></i> Time zone</label>
-        <input type="text" id="node-input-timeZone" placeholder="system" style="width:150px">
-        <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top; margin-left:12px;">
+        <label><i class="fa fa-clock-o"></i> Time</label>
+        <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top;">
         <label for="node-input-prefixTime" style="width:auto;">State the time first</label>
     </div>
     <div class="form-row">
@@ -113,16 +116,28 @@
     </ol>
 
     <h3>Instructions</h3>
-    <p>Placeholders: <code>{{now}}</code>, <code>{{date}}</code>, <code>{{time}}</code>,
-    <code>{{weekday}}</code>, <code>{{timezone}}</code>, <code>{{user}}</code>, <code>{{context}}</code>.
-    <strong>State the time first</strong> adds one line with the current time ahead of them.</p>
+    <p>The system prompt, sent as written on every model call, with these placeholders filled in by
+    the node at the start of each run (not Node-RED's Mustache, and no <code>msg</code> properties):</p>
+    <dl class="message-properties">
+        <dt>{{now}}</dt><dd>Date and time, <code>2026-12-07 14:05</code>.</dd>
+        <dt>{{date}}, {{time}}, {{weekday}}</dt><dd><code>2026-12-07</code>, <code>14:05</code>,
+        <code>Monday</code>.</dd>
+        <dt>{{timezone}}</dt><dd>The zone the times are in.</dd>
+        <dt>{{user}}</dt><dd>The caller's <code>sub</code>, from <code>msg.jwtClaims</code>.</dd>
+        <dt>{{context}}</dt><dd><code>msg.context</code>, as text.</dd>
+    </dl>
+    <p>Times come from the server clock in the system time zone (<code>TZ</code> in the container,
+    otherwise the host's). An unknown placeholder is left as written, so a typo shows in the prompt.
+    <strong>State the time first</strong> puts one line with the current time ahead of the
+    instructions; switch it off when the instructions use <code>{{now}}</code> themselves.</p>
 
     <h3>Tools</h3>
-    <p>Each row is a source and a filter. <strong>MCP client</strong> is a remote server;
-    <strong>Local MCP server</strong> is an MCP Server node in this Node-RED, whose tools are called
-    in-process like MCP Call does — so another agent behind MCP In on that server is a tool here, and
-    runs with its own model, instructions and tools. The filter takes names or globs, comma-separated,
-    with <code>!</code> to exclude: <code>mcp_tool_*</code>, <code>!delete_*</code>. Empty takes all.</p>
+    <p>Two sources, each with a filter. <strong>MCP client</strong> is a remote server, typically a
+    gateway such as LiteLLM's. <strong>Local tools</strong> is an MCP Server node in this Node-RED,
+    whose tools are called in-process like MCP Call does — so another agent behind MCP In on that
+    server is a tool here, and runs with its own model, instructions and tools. The filter takes names
+    or globs, comma-separated, with <code>!</code> to exclude: <code>mcp_tool_*</code>,
+    <code>!delete_*</code>. Empty takes all.</p>
     <p>Local tools are not gated: the claim gates of the MCP Server guard its HTTP route, and this
     path enters behind it, as MCP Call does. Choose with the filter what an agent may reach. An agent
     that would reach itself through a local tool is refused, as is nesting deeper than 5.</p>
@@ -138,30 +153,29 @@
     </dl>
 
     <h3>Memory</h3>
-    <p>Kept in the node's context, in the store named (the default store if empty). Use a persistent
-    store (<code>localfilesystem</code>) for memory that survives a restart. <em>Questions and
+    <p>Kept in this node's context in the chosen <strong>Context store</strong> (the stores come from
+    <code>contextStorage</code> in settings.js), one entry per caller and session under
+    <code>session:&lt;sub&gt;:&lt;session&gt;</code>. It shows in the editor's Context sidebar like any
+    node context. Use a persistent store (<code>localfilesystem</code>) for memory that survives a
+    restart. <em>Questions and
     answers</em> keeps the conversation and not the tool results, which keeps the prompt small;
     <em>full</em> keeps everything.</p>
 </script>
 
 <script type="text/javascript">
 (function () {
-    function configOptions(type) {
-        const list = [];
-        RED.nodes.eachConfig(function (n) {
-            if (n.type === type) list.push({ id: n.id, label: n.name || n.url || n.path || n.id });
-        });
-        return list;
-    }
-
     RED.nodes.registerType('ftb-agent', {
         category: 'AI agents',
-        color: '#c0deed',
+        color: '#b3b3ff',
+        paletteLabel: 'LLM-Agent',
         defaults: {
             name:         { value: '' },
             model:        { value: '', type: 'ftb-agent-model', required: true },
             instructions: { value: '' },
-            sources:      { value: [] },
+            mcpClient:    { value: '', type: 'ftb-mcp-client', required: false },
+            mcpFilter:    { value: '' },
+            localServer:  { value: '', type: 'ftb-mcp-server', required: false },
+            localFilter:  { value: '' },
             input:        { value: 'payload' },
             inputType:    { value: 'msg' },
             session:      { value: 'sessionId' },
@@ -173,7 +187,6 @@
             maxSteps:     { value: '10', validate: v => v === '' || /^\d+$/.test(v) },
             timeout:      { value: '120', validate: v => v === '' || /^\d+$/.test(v) },
             capChars:     { value: '40000', validate: v => v === '' || /^\d+$/.test(v) },
-            timeZone:     { value: '' },
             prefixTime:   { value: true },
             onError:      { value: 'output' }
         },
@@ -181,7 +194,7 @@
         outputs: 2,
         outputLabels: ['answer', 'progress'],
         icon: 'font-awesome/fa-user-circle-o',
-        label: function () { return this.name || 'agent'; },
+        label: function () { return this.name || 'LLM-Agent'; },
         oneditprepare: function () {
             const node = this;
             $('#node-input-input').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str'],
@@ -193,48 +206,12 @@
             $('#node-input-memory').on('change', toggleMemory);
             toggleMemory();
 
-            const remote = configOptions('ftb-mcp-client');
-            const local = configOptions('ftb-mcp-server');
-
-            $('#node-input-sources-container').css('min-height', '120px').editableList({
-                addItem: function (row, index, data) {
-                    const kind = $('<select style="width:30%; margin-right:6px;">')
-                        .append('<option value="mcp">MCP client</option>')
-                        .append('<option value="local">Local MCP server</option>')
-                        .appendTo(row);
-                    const target = $('<select style="width:30%; margin-right:6px;">').appendTo(row);
-                    const filter = $('<input type="text" placeholder="filter: all tools" style="width:calc(40% - 20px);">')
-                        .appendTo(row);
-                    const fill = () => {
-                        const opts = kind.val() === 'local' ? local : remote;
-                        target.empty();
-                        if (!opts.length) target.append($('<option value="">').text('— none defined —'));
-                        opts.forEach(o => target.append($('<option>').val(o.id).text(o.label)));
-                        if (data.node) target.val(data.node);
-                    };
-                    kind.val(data.kind || 'mcp').on('change', fill);
-                    fill();
-                    filter.val(data.filter || '');
-                    row.data('fields', { kind, target, filter });
-                },
-                removable: true,
-                sortable: true
-            });
-            (node.sources || []).forEach(s => $('#node-input-sources-container').editableList('addItem', s));
-        },
-        oneditsave: function () {
-            const sources = [];
-            $('#node-input-sources-container').editableList('items').each(function () {
-                const f = $(this).data('fields');
-                if (f && f.target.val()) sources.push({ kind: f.kind.val(), node: f.target.val(), filter: f.filter.val().trim() });
-            });
-            this.sources = sources;
-        },
-        oneditresize: function (size) {
-            const rows = $('#dialog-form>div:not(.node-input-sources-container-row)');
-            let height = size.height;
-            rows.each(function () { height -= $(this).outerHeight(true); });
-            $('#node-input-sources-container').editableList('height', Math.max(120, Math.min(height, 240)));
+            // The context stores from settings.js, as in node-red-contrib-hal2.
+            const stores = (RED.settings.context && RED.settings.context.stores) || ['default'];
+            const storeSelect = $('#node-input-memoryStore');
+            stores.forEach(st => $('<option>').val(st).text(st).appendTo(storeSelect));
+            storeSelect.val(stores.includes(node.memoryStore) ? node.memoryStore
+                : ((RED.settings.context && RED.settings.context.default) || stores[0]));
         }
     });
 })();

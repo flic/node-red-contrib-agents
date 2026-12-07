@@ -52,7 +52,7 @@ function createAgent(RED, config) {
     delete require.cache[require.resolve(AGENT)];
     require(AGENT)(RED);
     const node = new EventEmitter();
-    RED.types['ftb-agent'].call(node, Object.assign({ id: 'agent1', name: 'test', model: 'model1', sources: [] }, config));
+    RED.types['ftb-agent'].call(node, Object.assign({ id: 'agent1', name: 'test', model: 'model1' }, config));
     RED.nodes.getNode = (orig => id => id === node.id ? node : orig(id))(RED.nodes.getNode);
     return node;
 }
@@ -119,7 +119,7 @@ describe('ftb-agent node', function () {
             { role: 'assistant', content: 'In 5 minutes.' }
         ]);
         const RED = makeRED({ model1: m, srv: server });
-        const node = createAgent(RED, { sources: [{ kind: 'local', node: 'srv', filter: '!secret' }] });
+        const node = createAgent(RED, { localServer: 'srv', localFilter: '!secret' });
         const { msg, progress } = await run(node, { payload: 'next train?', jwtClaims: { sub: 'u1' } });
         assert.strictEqual(msg.payload, 'In 5 minutes.');
         assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['sl_departures']);
@@ -127,6 +127,24 @@ describe('ftb-agent node', function () {
         assert.strictEqual(progress.length, 1);
         assert.strictEqual(progress[0].payload.label, 'Calling sl_departures');
         assert.ok(!JSON.stringify(progress[0]).includes('Odenplan'));
+    });
+
+    it('takes remote tools from the MCP client property, filtered', async function () {
+        const client = {
+            label: () => 'gw',
+            listTools: async () => [{ name: 'mcp_tool_search', inputSchema: { type: 'object', properties: {} } },
+                { name: 'agent_search', inputSchema: { type: 'object', properties: {} } }],
+            callTool: async () => ({ content: [{ type: 'text', text: 'found' }] })
+        };
+        const m = model([
+            { role: 'assistant', tool_calls: [{ id: 't1', type: 'function', function: { name: 'mcp_tool_search', arguments: '{}' } }] },
+            { role: 'assistant', content: 'ok' }
+        ]);
+        const node = createAgent(makeRED({ model1: m, gw: client }), { mcpClient: 'gw', mcpFilter: 'mcp_tool_*' });
+        const { msg } = await run(node, { payload: 'q' });
+        assert.strictEqual(msg.payload, 'ok');
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['mcp_tool_search']);
+        assert.strictEqual(m.seen[1].messages.find(x => x.role === 'tool').content, 'found');
     });
 
     it('refuses an agent that would call itself through a local tool', async function () {
@@ -143,7 +161,7 @@ describe('ftb-agent node', function () {
             ? { role: 'assistant', content: 'done: ' + req.messages.find(x => x.role === 'tool').content }
             : { role: 'assistant', tool_calls: [{ id: 't', type: 'function', function: { name: 'ask_self', arguments: '{}' } }] });
         const RED = makeRED({ model1: m, srv: server });
-        node = createAgent(RED, { sources: [{ kind: 'local', node: 'srv' }] });
+        node = createAgent(RED, { localServer: 'srv' });
         const { msg } = await run(node, { payload: 'start' });
         assert.match(msg.payload, /^done: Refused: agent "test" is already part of this call chain/);
         assert.strictEqual(m.seen.length, 2);

@@ -30,7 +30,8 @@ describe('lib/llm', function () {
         const fetch = fakeFetch(() => answer('hi'));
         const client = createChatClient({ baseUrl: 'http://gw/v1', model: 'm', sendMetadata: true, fetch });
         await client.chat({ messages: [], tools: [], metadata: { agent: 'a' } });
-        assert.deepStrictEqual(fetch.calls[0].body.metadata, { agent: 'a' });
+        assert.deepStrictEqual(fetch.calls[0].body.metadata,
+            { spend_logs_metadata: { agent: 'a' }, tags: ['agent:a'] });
         assert.strictEqual(fetch.calls[0].body.tools, undefined);
         assert.strictEqual(fetch.calls[0].headers.Authorization, undefined);
     });
