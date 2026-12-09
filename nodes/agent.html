@@ -7,24 +7,22 @@
         <label for="node-input-model"><i class="fa fa-cube"></i> Model</label>
         <input type="text" id="node-input-model">
     </div>
-    <div class="form-row" style="margin-bottom:0;">
-        <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
-    </div>
     <div class="form-row" style="margin-bottom:4px;">
-        <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top; margin-left:4px;">
+        <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
+        <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top; margin-left:24px;">
         <label for="node-input-prefixTime" style="width:auto;">Prefix the current time</label>
     </div>
     <div class="form-row">
         <textarea id="node-input-instructions" rows="12" style="width:100%; font-family:monospace; font-size:12px; resize:vertical;"></textarea>
     </div>
     <div class="form-row">
-        <label><i class="fa fa-wrench"></i> Tools &amp; skills</label>
-        <div id="ftb-agent-tools" style="display:inline-block; width:70%; vertical-align:top; font-size:12px;"></div>
+        <label style="width:auto;"><i class="fa fa-wrench"></i> Tools &amp; skills</label>
+        <div id="ftb-agent-tools" style="margin:2px 0 0 20px; font-size:12px;"></div>
     </div>
 
     <div class="form-row">
         <label for="node-input-toolSearch"><i class="fa fa-search"></i> Tool search</label>
-        <select id="node-input-toolSearch" style="width:150px">
+        <select id="node-input-toolSearch" style="width:80px">
             <option value="auto">auto</option>
             <option value="on">on</option>
             <option value="off">off</option>
@@ -66,7 +64,7 @@
     </div>
     <div class="form-row ftb-agent-memory">
         <label for="node-input-memoryStore">&nbsp;&nbsp;Context store</label>
-        <select id="node-input-memoryStore" style="width:150px"></select>
+        <select id="node-input-memoryStore" style="width:70%"></select>
     </div>
     <div class="form-row">
         <label for="node-input-maxSteps"><i class="fa fa-step-forward"></i> Max steps</label>
