@@ -104,7 +104,10 @@ module.exports = function (RED) {
         });
         const offered = source ? withAccess(source, access) : null;
 
-        node.agentToolSource = () => offered || unavailable();
+        // The prefix is the agent's business, not the server's: names are matched against the
+        // approved list and sent to the server without it.
+        const prefix = String(config.toolPrefix || '').trim();
+        node.agentToolSource = () => Object.assign({}, offered || unavailable(), prefix ? { prefix } : {});
         // Every tool with whether it is approved, for the editor's list.
         node.listAllTools = async (opts) => {
             if (!source) throw error;

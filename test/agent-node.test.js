@@ -156,6 +156,30 @@ describe('ftb-agent node', function () {
         assert.ok(!JSON.stringify(progress[0]).includes('Odenplan'));
     });
 
+    it('offers a prefixed MCP Client\'s tools under the prefix, approved and called by their own names', async function () {
+        const calls = [];
+        const server = {
+            listTools: () => [{ name: 'list_flows', inputSchema: { type: 'object', properties: {} } }, { name: 'delete_flow' }],
+            callTool: async (name, args) => { calls.push(name); return { ok: true, text: '[]' }; }
+        };
+        const m = model([
+            { role: 'assistant', tool_calls: [{ id: 't1', type: 'function', function: { name: 'nodered_hemma__list_flows', arguments: '{}' } }] },
+            { role: 'assistant', content: 'None.' }
+        ]);
+        const nodes = { model1: m, srv: server };
+        const RED = red(nodes, [
+            { id: 'srv', type: 'ftb-mcp-server' },
+            { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
+            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] }
+        ]);
+        createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', toolPrefix: 'nodered_hemma',
+            access: { mode: 'approved', allow: ['list_flows'], known: ['list_flows', 'delete_flow'] } });
+        const { msg } = await run(createAgent(RED, {}), { payload: 'flows?' });
+        assert.strictEqual(msg.payload, 'None.');
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['nodered_hemma__list_flows']);
+        assert.deepStrictEqual(calls, ['list_flows']);
+    });
+
     it('takes tools from every MCP Client wired from the tools output, also through link nodes, and nothing behind a switch or on another output', async function () {
         const provider = (names) => ({
             listTools: () => names.map(n => ({ name: n, inputSchema: { type: 'object', properties: {} } })),

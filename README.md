@@ -35,6 +35,9 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
     with the agent's own identity (below).
   - **Tools**: the approved ones only (default), or all. **Always**: shown to the model even when
     the agent uses tool search.
+  - **Tool prefix**: put before each tool name with `__`, so the model can tell servers with the
+    same tools apart (`nodered_hemma__list_flows`, `nodered_landet__list_flows`). The server is
+    called with the tool's own name, and the approved list uses the own names too.
   - Tools only: no resources, prompts, sampling or server requests.
 - **Agent identity** (`ftb-agent-identity`, config): the agent's own OAuth client — issuer, client
   id and secret (credentials, `${NAME}` allowed) — for MCP Clients with *Auth: OAuth*. One per
