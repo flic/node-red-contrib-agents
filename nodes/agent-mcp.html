@@ -59,7 +59,8 @@
         <button type="button" class="red-ui-button" id="ftb-agent-mcp-fetch"><i class="fa fa-refresh"></i> Fetch tools</button>
         <span id="ftb-agent-mcp-select" style="margin-left:10px; display:none;">
             <a href="#" id="ftb-agent-mcp-read">reading ones</a> ·
-            <a href="#" id="ftb-agent-mcp-allnone">all / none</a>
+            <a href="#" id="ftb-agent-mcp-allnone">all / none</a> ·
+            <a href="#" id="ftb-agent-mcp-always">always: all / none</a>
         </span>
     </div>
     <div class="form-row">
@@ -105,6 +106,9 @@
     offered until someone checks it; the node's status says how many wait, e.g.
     <code>4 of 18 tools, 2 new not approved</code>. <em>All</em> offers every tool, later ones
     included.</p>
+    <p><strong>Always</strong>: for an agent with tool search on, these tools are shown to the model
+    from the start; the others it finds with <code>search_tools</code>. Without tool search the
+    column does nothing. <em>always: all / none</em> makes a small server always present.</p>
     <p>A remote server's list uses the deployed connection, so deploy before fetching. A local
     server's list needs only that server to be deployed.</p>
 </script>
@@ -131,7 +135,7 @@
             scope:        { value: '' },
             timeout:      { value: '60', validate: v => v === '' || /^\d+$/.test(v) },
             cacheSeconds: { value: '300', validate: v => v === '' || /^\d+$/.test(v) },
-            access:       { value: { mode: 'approved', allow: [], known: [] } }
+            access:       { value: { mode: 'approved', allow: [], known: [], always: [] } }
         },
         credentials: {
             headers: { type: 'password' }
@@ -180,14 +184,20 @@
                 if (!tools.length) { out.text('The server offers no tools.'); return; }
                 const known = new Set(access.known || []);
                 const allow = new Set(access.allow || []);
+                const always = new Set(access.always || []);
                 const first = known.size === 0;
                 const table = $('<table style="width:100%; border-collapse:collapse;">').appendTo(out);
+                $('<tr style="opacity:0.7; font-size:11px;">').append($('<td>').text('use'), $('<td>').text('always'), $('<td>'))
+                    .appendTo(table);
                 tools.forEach(function (t) {
                     const checked = first ? t.readOnly === true : allow.has(t.name);
                     const row = $('<tr style="border-bottom:1px solid var(--red-ui-secondary-border-color, #ddd);">').appendTo(table);
-                    $('<td style="width:20px; vertical-align:top;">').append(
+                    $('<td style="width:28px; vertical-align:top;">').append(
                         $('<input type="checkbox" class="ftb-agent-mcp-tool" style="width:auto; margin:2px 0 0 0;">')
                             .attr('data-name', t.name).prop('checked', checked)).appendTo(row);
+                    $('<td style="width:40px; vertical-align:top;" title="Shown to the model even with tool search">').append(
+                        $('<input type="checkbox" class="ftb-agent-mcp-always" style="width:auto; margin:2px 0 0 0;">')
+                            .attr('data-name', t.name).prop('checked', always.has(t.name))).appendTo(row);
                     const cell = $('<td style="padding:2px 0 4px 4px;">').appendTo(row);
                     cell.append($('<code>').text(t.name));
                     if (t.readOnly === true) cell.append(badge('read', '#3a7'));
@@ -228,23 +238,30 @@
                 const boxes = $('.ftb-agent-mcp-tool');
                 boxes.prop('checked', boxes.filter(':checked').length !== boxes.length);
             });
+            $('#ftb-agent-mcp-always').on('click', function (e) {
+                e.preventDefault();
+                const boxes = $('.ftb-agent-mcp-always');
+                boxes.prop('checked', boxes.filter(':checked').length !== boxes.length);
+            });
             // A list fetched for another server would approve the wrong names.
             providerSelect.on('change', () => { if (shown) { shown = null; out.text('Fetch the tools of this server.'); $('#ftb-agent-mcp-select').hide(); } });
         },
         oneditsave: function () {
-            const prev = this.access || { mode: 'approved', allow: [], known: [] };
+            const prev = this.access || { mode: 'approved', allow: [], known: [], always: [] };
             const mode = $('#ftb-agent-mcp-mode').val();
             const boxes = $('.ftb-agent-mcp-tool');
             if (boxes.length) {
                 const allow = [];
                 const known = [];
+                const always = [];
                 boxes.each(function () {
                     known.push($(this).attr('data-name'));
                     if ($(this).prop('checked')) allow.push($(this).attr('data-name'));
                 });
-                this.access = { mode, allow, known };
+                $('.ftb-agent-mcp-always:checked').each(function () { always.push($(this).attr('data-name')); });
+                this.access = { mode, allow, known, always };
             } else {
-                this.access = { mode, allow: prev.allow || [], known: prev.known || [] };
+                this.access = { mode, allow: prev.allow || [], known: prev.known || [], always: prev.always || [] };
             }
         }
     });

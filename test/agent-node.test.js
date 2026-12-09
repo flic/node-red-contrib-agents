@@ -220,6 +220,45 @@ describe('ftb-agent node', function () {
         assert.deepStrictEqual(msg.agent.warnings, ['Two skills are named "restart"; the agent gets the first one']);
     });
 
+    it('switches tool search on above the limit, lists the names, pins always tools and keeps the loaded ones in the session', async function () {
+        const names = ['list_containers', 'get_container', 'container_logs', 'list_images'];
+        const server = {
+            listTools: () => names.map(n => ({ name: n, description: 'About ' + n.replace(/_/g, ' ') + '.',
+                inputSchema: { type: 'object', properties: {} } })),
+            callTool: async name => ({ ok: true, text: 'from ' + name })
+        };
+        const m = model((req, n) => {
+            if (n === 1) return { role: 'assistant', tool_calls: [{ id: 's', type: 'function', function: { name: 'search_tools', arguments: '{"query":"container logs","limit":1}' } }] };
+            if (n === 2) return { role: 'assistant', tool_calls: [{ id: 'c', type: 'function', function: { name: 'container_logs', arguments: '{}' } }] };
+            return { role: 'assistant', content: 'answer ' + n };
+        });
+        const nodes = { model1: m, srv: server };
+        const RED = red(nodes, [
+            { id: 'srv', type: 'ftb-mcp-server' },
+            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] },
+            { id: 'tools1', type: 'ftb-agent-mcp' }
+        ]);
+        createMcpNode(RED, nodes, { id: 'tools1', name: 'Arcane', connection: 'local', provider: 'srv',
+            access: { mode: 'all', always: ['list_containers'] } });
+        const node = createAgent(RED, { prefixTime: false, instructions: 'x', toolSearch: 'auto', toolSearchChars: '100', toolSearchNames: true });
+        const { msg } = await run(node, { payload: 'why?', sessionId: 's1', jwtClaims: { sub: 'u' } });
+        assert.strictEqual(msg.payload, 'answer 3');
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['list_containers', 'search_tools']);
+        assert.match(m.seen[0].messages[0].content, /## More tools\n[\s\S]*Tools you can load:\n- Arcane: get_container, container_logs, list_images$/);
+        assert.deepStrictEqual(m.seen[2].tools.map(t => t.function.name), ['list_containers', 'container_logs', 'search_tools']);
+        assert.deepStrictEqual(msg.agent.toolSearch, { active: true, offered: 4, loaded: ['container_logs'] });
+
+        // The next turn in the session starts with container_logs loaded.
+        await run(node, { payload: 'and now?', sessionId: 's1', jwtClaims: { sub: 'u' } });
+        assert.deepStrictEqual(m.seen[3].tools.map(t => t.function.name), ['list_containers', 'container_logs', 'search_tools']);
+
+        // Under the limit: every definition, no search.
+        const below = createAgent(RED, { prefixTime: false, instructions: 'x', toolSearch: 'auto' });
+        await run(below, { payload: 'q' });
+        assert.deepStrictEqual(m.seen[4].tools.map(t => t.function.name), names);
+        assert.ok(!m.seen[4].messages[0].content.includes('More tools'));
+    });
+
     it('refuses an agent that would call itself through a local tool', async function () {
         let node;
         // The local tool feeds the question back into the same agent, as MCP In wired to it would.

@@ -23,6 +23,24 @@
     </div>
 
     <div class="form-row">
+        <label for="node-input-toolSearch"><i class="fa fa-search"></i> Tool search</label>
+        <select id="node-input-toolSearch" style="width:150px">
+            <option value="auto">auto</option>
+            <option value="on">on</option>
+            <option value="off">off</option>
+        </select>
+        <span class="ftb-agent-ts-auto">
+            <label for="node-input-toolSearchChars" style="width:auto; margin-left:12px;">above</label>
+            <input type="text" id="node-input-toolSearchChars" style="width:70px"> characters
+        </span>
+    </div>
+    <div class="form-row ftb-agent-ts">
+        <label>&nbsp;</label>
+        <input type="checkbox" id="node-input-toolSearchNames" style="display:inline-block; width:auto; vertical-align:top;">
+        <label for="node-input-toolSearchNames" style="width:auto;">List the tool names in the prompt</label>
+    </div>
+
+    <div class="form-row">
         <label for="node-input-input"><i class="fa fa-sign-in"></i> Input</label>
         <input type="text" id="node-input-input" style="width:70%">
         <input type="hidden" id="node-input-inputType">
@@ -144,6 +162,25 @@
     own model, instructions, tools and skills. An agent that would reach itself that way is refused,
     as is nesting deeper than 5.</p>
 
+    <h3>Tool search</h3>
+    <p>With many tools, their definitions cost tokens on every model call. With tool search the model
+    starts with only the tools marked <em>always</em> in their MCP Client, <code>load_skill</code>,
+    and <code>search_tools</code>. What it finds with <code>search_tools</code> is loaded: from the
+    next model call the real definitions are there, and the model calls the tools directly. A
+    keyword search ranks the tools by name, description and parameters, so the model is told to
+    search in English with words from tool names, or to give exact names.</p>
+    <dl class="message-properties">
+        <dt>auto</dt><dd>On when the definitions are longer than the limit (default 12 000
+        characters, about 3 000 tokens).</dd>
+        <dt>on, off</dt><dd>Always, or never.</dd>
+        <dt>List the tool names</dt><dd>Puts the names the model can load in the prompt, per source,
+        without descriptions: the model knows what exists and can load by name. Off by default: the
+        list goes with every model call, and keyword search finds the tools without it.</dd>
+    </dl>
+    <p>An approved tool the model calls without searching is run and loaded too. The loaded tools are
+    kept with the session, so a follow-up question does not search again. <code>msg.agent.toolSearch</code>
+    says whether it was on, how many tools were offered and which were loaded.</p>
+
     <h3>Limits</h3>
     <dl class="message-properties">
         <dt>Max steps</dt><dd>Rounds of tool calls (default 10). At the limit the model answers once
@@ -212,6 +249,9 @@
             timeout:      { value: '120', validate: v => v === '' || /^\d+$/.test(v) },
             capChars:     { value: '40000', validate: v => v === '' || /^\d+$/.test(v) },
             prefixTime:   { value: true },
+            toolSearch:   { value: 'auto' },
+            toolSearchChars: { value: '12000', validate: v => v === '' || /^\d+$/.test(v) },
+            toolSearchNames: { value: false },
             onError:      { value: 'output' }
         },
         inputs: 1,
@@ -234,9 +274,10 @@
                     } else {
                         const a = t.access || {};
                         const what = a.mode === 'all' ? 'all tools' : (a.allow || []).length + ' approved';
+                        const pinned = (a.always || []).filter(n => a.mode === 'all' || (a.allow || []).includes(n)).length;
                         icon = 'fa-wrench';
                         text = (t.name || (t.connection === 'remote' ? t.url : 'MCP Client'))
-                            + ' (' + (t.connection === 'remote' ? 'remote' : 'Node-RED') + ', ' + what + ')';
+                            + ' (' + (t.connection === 'remote' ? 'remote' : 'Node-RED') + ', ' + what + (pinned ? ', ' + pinned + ' always' : '') + ')';
                     }
                     $('<div>').append($('<i class="fa ' + icon + '">'))
                         .append(document.createTextNode(' ' + text)).appendTo(list);
@@ -246,6 +287,14 @@
                 typeField: '#node-input-inputType' });
             $('#node-input-session').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str',
                 { value: 'none', label: 'none', hasValue: false }], typeField: '#node-input-sessionType' });
+
+            const toggleSearch = () => {
+                const v = $('#node-input-toolSearch').val();
+                $('.ftb-agent-ts').toggle(v !== 'off');
+                $('.ftb-agent-ts-auto').toggle(v === 'auto');
+            };
+            $('#node-input-toolSearch').on('change', toggleSearch);
+            toggleSearch();
 
             const toggleMemory = () => $('.ftb-agent-memory').toggle($('#node-input-memory').val() !== 'off');
             $('#node-input-memory').on('change', toggleMemory);

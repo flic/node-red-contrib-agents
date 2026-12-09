@@ -103,4 +103,46 @@ describe('lib/agent-loop', function () {
         const p = progressLabel('mcp_tool_call', { tool_name: 'arcane-list_containers', arguments: { secret: 1 } });
         assert.deepStrictEqual(p, { label: 'Calling arcane-list_containers', tool: 'arcane-list_containers', source: 'arcane' });
     });
+
+    it('with tool search, starts with pinned tools and search_tools, then loads what is found', async function () {
+        const defs = ['list_containers', 'container_logs', 'list_images', 'pinned_one'].map(n =>
+            ({ type: 'function', function: { name: n, description: n.replace(/_/g, ' ') + '. More text.', parameters: { type: 'object', properties: {} } } }));
+        const invoked = [];
+        const ts = {
+            definitions: defs,
+            pinned: new Set(['pinned_one']),
+            resolve: n => defs.some(d => d.function.name === n),
+            search: (q, names) => (names && names.length ? names : ['container_logs']),
+            invoke: async name => { invoked.push(name); return { content: [{ type: 'text', text: 'ok ' + name }] }; }
+        };
+        const chat = scripted([
+            { role: 'assistant', tool_calls: [toolCall('1', 'search_tools', { query: 'logs' })] },
+            { role: 'assistant', tool_calls: [toolCall('2', 'container_logs', {}), toolCall('3', 'list_images', {})] },
+            { role: 'assistant', content: 'done' }
+        ]);
+        const progress = [];
+        const r = await runAgent({ chat, input: 'q', toolset: ts, toolSearch: { active: true, loaded: ['gone_tool'] },
+            onProgress: p => progress.push(p.label) });
+        const names = i => chat.seen[i].tools.map(t => t.function.name);
+        assert.deepStrictEqual(names(0), ['pinned_one', 'search_tools']);
+        assert.deepStrictEqual(names(1), ['container_logs', 'pinned_one', 'search_tools']);
+        // list_images was called without a search: run, and loaded for the next call.
+        assert.deepStrictEqual(names(2), ['container_logs', 'list_images', 'pinned_one', 'search_tools']);
+        assert.deepStrictEqual(invoked, ['container_logs', 'list_images']);
+        assert.match(chat.seen[1].messages.find(m => m.role === 'tool').content, /^Loaded 1 tool\. Call them directly by name:\n- container_logs: container logs\./);
+        assert.deepStrictEqual(r.loadedTools, ['container_logs', 'list_images']);
+        assert.strictEqual(progress[0], 'Searching for tools');
+    });
+
+    it('without tool search sends every definition, and search_tools is an unknown tool', async function () {
+        const chat = scripted([
+            { role: 'assistant', tool_calls: [toolCall('1', 'search_tools', { query: 'x' })] },
+            { role: 'assistant', content: 'ok' }
+        ]);
+        const r = await runAgent({ chat, input: 'q', toolSearch: { active: false },
+            toolset: toolset(async name => ({ isError: true, content: [{ type: 'text', text: 'Unknown tool: ' + name }] })) });
+        assert.deepStrictEqual(chat.seen[0].tools.map(t => t.function.name), ['get', 'slow']);
+        assert.strictEqual(r.loadedTools.length, 0);
+    });
 });
+

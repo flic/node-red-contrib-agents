@@ -10,7 +10,7 @@
 // instructions and tools whoever calls it.
 
 const { AsyncLocalStorage } = require('node:async_hooks');
-const { runAgent } = require('../lib/agent-loop');
+const { runAgent, SEARCH_TOOL, toolSearchPrompt } = require('../lib/agent-loop');
 const { buildToolset } = require('../lib/tools');
 const { wiredNodes } = require('../lib/wiring');
 const { collectSkills, skillsPrompt, skillSource } = require('../lib/skills');
@@ -57,6 +57,10 @@ module.exports = function (RED) {
         const capChars  = config.capChars === '' || config.capChars === undefined ? 40000 : Number(config.capChars);
         const timeoutMs = (Number(config.timeout) || 120) * 1000;
         const memoryMode = config.memory || 'answers';
+        const toolSearchMode = ['off', 'on'].includes(config.toolSearch) ? config.toolSearch : 'auto';
+        const toolSearchChars = config.toolSearchChars === '' || config.toolSearchChars === undefined
+            ? 12000 : Number(config.toolSearchChars);
+        const toolSearchNames = config.toolSearchNames === true;
         const sessions = memoryMode === 'off' ? null : createSessionStore(contextStore(node, config.memoryStore), {
             mode: memoryMode,
             maxTurns: config.maxTurns === '' || config.maxTurns === undefined ? 20 : Number(config.maxTurns),
@@ -125,17 +129,26 @@ module.exports = function (RED) {
                     ? undefined : String(rawSession);
                 const memoryKey = sessionId ? ((claims && claims.sub) || 'anonymous') + ':' + sessionId : undefined;
 
-                const history = sessions && memoryKey ? await sessions.load(memoryKey) : [];
+                const state = sessions && memoryKey ? await sessions.loadState(memoryKey) : { messages: [], tools: [] };
+                const history = state.messages;
                 const { sources, skills, warnings: skillWarnings } = wired();
+
+                const toolset = await buildToolset(skills.length ? sources.concat(skillSource(skills)) : sources,
+                    ctrl.signal, { reserved: [SEARCH_TOOL] });
+                toolset.warnings.unshift(...skillWarnings);
+                for (const w of toolset.warnings) node.warn(w);
+
+                // Tool search: on, or auto when the definitions the model would get are longer than the
+                // limit — and only when there is something to search for besides the pinned tools.
+                const deferred = toolset.definitions.filter(d => !toolset.pinned.has(d.function.name));
+                const searchActive = deferred.length > 0 && (toolSearchMode === 'on'
+                    || (toolSearchMode === 'auto' && JSON.stringify(toolset.definitions).length > toolSearchChars));
+
                 const system = buildSystemPrompt(config.instructions || '', {
                     user: claims && claims.sub,
                     context: msg.context,
                     prefixTime: config.prefixTime !== false
-                }) + skillsPrompt(skills);
-
-                const toolset = await buildToolset(skills.length ? sources.concat(skillSource(skills)) : sources, ctrl.signal);
-                toolset.warnings.unshift(...skillWarnings);
-                for (const w of toolset.warnings) node.warn(w);
+                }) + skillsPrompt(skills) + (searchActive ? toolSearchPrompt(toolset, toolSearchNames) : '');
 
                 const result = await chain.run(outer.concat(node.id), () => runAgent({
                     chat: args => model.chat(args),
@@ -150,6 +163,7 @@ module.exports = function (RED) {
                     metadata: { agent: name, correlation_id: String(correlationId || ''),
                         ...(claims && claims.client_id ? { client: String(claims.client_id) } : {}) },
                     ctx: { claims, correlationId },
+                    toolSearch: { active: searchActive, loaded: state.tools },
                     onProgress: p => {
                         node.status({ fill: 'blue', shape: 'dot', text: p.label });
                         send([null, {
@@ -159,13 +173,14 @@ module.exports = function (RED) {
                     }
                 }));
 
-                if (sessions && memoryKey) await sessions.append(memoryKey, history, result.newMessages);
+                if (sessions && memoryKey) await sessions.append(memoryKey, history, result.newMessages, result.loadedTools);
 
                 msg.payload = result.text;
                 msg.agent = {
                     name, model: model.model, sessionId,
                     modelCalls: result.modelCalls, toolCalls: result.toolCalls, usage: result.usage,
                     stepLimitReached: result.stepLimitReached, warnings: toolset.warnings,
+                    toolSearch: { active: searchActive, offered: toolset.definitions.length, loaded: result.loadedTools },
                     durationMs: Date.now() - started
                 };
                 send([msg, null, null]);

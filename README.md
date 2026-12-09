@@ -33,7 +33,8 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   - *Connection: Remote* — a server over Streamable HTTP. **Headers** is a JSON object stored as a
     credential; `${NAME}` in a value is replaced by the environment variable `NAME`. Or **OAuth**
     with the agent's own identity (below).
-  - **Tools**: the approved ones only (default), or all.
+  - **Tools**: the approved ones only (default), or all. **Always**: shown to the model even when
+    the agent uses tool search.
   - Tools only: no resources, prompts, sampling or server requests.
 - **Agent identity** (`ftb-agent-identity`, config): the agent's own OAuth client — issuer, client
   id and secret (credentials, `${NAME}` allowed) — for MCP Clients with *Auth: OAuth*. One per
@@ -111,6 +112,27 @@ over 200 000 tokens when we measured it.
 
 **Correlation.** `msg.correlationId` (or `_msgid`) follows the run into the model call's metadata and
 onto the output.
+
+### Tool search
+
+Many tools cost tokens on every model call: Arcane's 52 definitions are about 25 000 characters.
+With **Tool search** the model starts with only the tools marked *Always* in their MCP Client,
+`load_skill`, and `search_tools`. What it finds is **loaded**: from the next model call the real
+definitions are sent, and the model calls the tools directly — no proxy tool in between.
+
+- *auto* (default) switches it on when the definitions are longer than the limit (12 000
+  characters); *on* and *off* do what they say. With nothing to search for besides the pinned
+  tools it stays off.
+- The search is keyword ranking (BM25) over names — split on `_`, `-` and camelCase — descriptions
+  and parameters, with exact names first. The model is told to search in English with words from
+  tool names, or to give names. *List the tool names* (off by default) puts the loadable names in
+  the prompt per source, without descriptions. Measured against 52 Arcane tools, the model then
+  loads exactly the one tool it needs instead of the five best matches, but the list rides along in
+  every model call and costs more than the extra definitions it saves.
+- An approved tool the model calls without searching is run and loaded. The loaded tools are kept
+  with the session (at most 30), so a follow-up does not search again.
+- The tool list changes in the middle of a run, which a provider's prompt cache may not survive.
+- `msg.agent.toolSearch` is `{ active, offered, loaded }`.
 
 ### OAuth with the agent's own identity
 
@@ -200,8 +222,6 @@ behind MCP In with *Expose claims* sees who asked.
 - **A2A.** The agent's input and output do not depend on a transport, so an A2A In/Out pair can be
   added without changing the agent. Under the inbound/outbound split, the A2A server would go next
   to MCP Server and the A2A client here.
-- **Built-in tool search.** LiteLLM's gateway does it. A local search would matter for an agent that
-  is wired directly to many tools.
 - **An API Client** node that offers a REST API (OpenAPI operations) as tools. Until then, a tool
   built as a flow behind MCP In on a local MCP server does the job.
 - **Knowledge / RAG.** Use an MCP tool, such as a memory or search server, or look the knowledge up

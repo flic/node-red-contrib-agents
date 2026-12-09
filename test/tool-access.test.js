@@ -13,18 +13,18 @@ describe('lib/tool-access', function () {
         assert.ok(!a.allows('set'));
         assert.ok(!a.allows('added_later'));
         const s = a.summarize(tools(['get', 'set', 'added_later']));
-        assert.deepStrictEqual(s, { total: 3, offered: 1, unreviewed: ['added_later'] });
+        assert.deepStrictEqual(s, { total: 3, offered: 1, unreviewed: ['added_later'], always: 0 });
         assert.strictEqual(statusText(s), '1 of 3 tools, 1 new not approved');
     });
 
     it('offers everything in mode all, later tools included', function () {
         const a = createAccess({ mode: 'all' });
         assert.ok(a.allows('anything'));
-        assert.deepStrictEqual(a.summarize(tools(['x', 'y'])), { total: 2, offered: 2, unreviewed: [] });
+        assert.deepStrictEqual(a.summarize(tools(['x', 'y'])), { total: 2, offered: 2, unreviewed: [], always: 0 });
     });
 
     it('defaults to approved with nothing allowed, and checks reading tools first', function () {
-        assert.deepStrictEqual(normalize(undefined), { mode: 'approved', allow: [], known: [] });
+        assert.deepStrictEqual(normalize(undefined), { mode: 'approved', allow: [], known: [], always: [] });
         assert.ok(!createAccess(undefined).allows('x'));
         assert.deepStrictEqual(defaultAllow([{ name: 'r', readOnly: true }, { name: 'w', readOnly: false }, { name: 'u' }]), ['r']);
     });
@@ -66,5 +66,14 @@ describe('lib/tool-source', function () {
         const r = await src.call('blocked', {}, {});
         assert.strictEqual(r.isError, true);
         assert.deepStrictEqual(calls, []);
+    });
+
+    it('marks approved tools as always, never one that is not approved', async function () {
+        const a = createAccess({ allow: ['a', 'b'], known: ['a', 'b', 'c'], always: ['a', 'c'] });
+        assert.strictEqual(a.always('a'), true);
+        assert.strictEqual(a.always('c'), false);
+        assert.strictEqual(statusText(a.summarize(tools(['a', 'b', 'c']))), '2 of 3 tools, 1 always');
+        const src = withAccess({ label: 'p', list: async () => tools(['a', 'b', 'c']), call: async () => ({}) }, a);
+        assert.deepStrictEqual((await src.list()).map(t => [t.name, !!t.always]), [['a', true], ['b', false]]);
     });
 });
