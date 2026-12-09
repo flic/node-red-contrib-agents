@@ -250,7 +250,7 @@
             capChars:     { value: '40000', validate: v => v === '' || /^\d+$/.test(v) },
             prefixTime:   { value: true },
             toolSearch:   { value: 'auto' },
-            toolSearchChars: { value: '12000', validate: v => v === '' || /^\d+$/.test(v) },
+            toolSearchChars: { value: '12000', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             toolSearchNames: { value: false },
             onError:      { value: 'output' }
         },
