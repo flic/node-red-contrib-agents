@@ -1,8 +1,10 @@
 # @frtnbach/node-red-contrib-agents
 
 LLM agents as Node-RED nodes. An agent node takes a question, runs the model → tools → model loop
-until the model answers, and sends the answer on. Its tools come from remote MCP servers and from
-the MCP tools deployed in the same Node-RED. Session memory is kept in the context store.
+until the model answers, and sends the answer on. The agent's third output is wired to what it may
+use: **MCP Client** nodes — remote MCP servers, or the MCP servers deployed in the same Node-RED,
+each with a list of approved tools — and **Skill** nodes, instructions the model loads when a task
+needs them. Session memory is kept in the context store.
 
 The package has no runtime dependencies. There are no vendor SDKs and no LangChain: the model
 endpoint is any OpenAI-compatible `chat/completions` endpoint. LiteLLM is the intended one, since it
@@ -24,14 +26,25 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   max tokens, retries. *Send caller metadata* adds the agent, correlation id and client to
   LiteLLM's spend logs (`metadata.spend_logs_metadata`), and tags the call `agent:<name>`. It is off by default, because OpenAI itself refuses `metadata` on calls that are
   not stored.
-- **MCP client** (`ftb-mcp-client`, config): a remote MCP server over Streamable HTTP.
-  - **Headers** is a JSON object stored as a credential. `${NAME}` in a value is replaced by the
-    environment variable `NAME`.
+- **MCP Client** (`ftb-agent-mcp`): the tools of one MCP server, for the agents wired to its input.
+  Nothing is sent to it; the wire is the configuration.
+  - *Connection: Node-RED* — an MCP server in this Node-RED, called in-process without a token:
+    an MCP Server or MCP Admin node of node-red-contrib-mcp-server, or a hal2 event handler.
+  - *Connection: Remote* — a server over Streamable HTTP. **Headers** is a JSON object stored as a
+    credential; `${NAME}` in a value is replaced by the environment variable `NAME`. Or **OAuth**
+    with the agent's own identity (below).
+  - **Tools**: the approved ones only (default), or all.
   - Tools only: no resources, prompts, sampling or server requests.
-  - No OAuth client. Put the servers behind a gateway that holds their credentials.
-- **LLM-Agent** (`ftb-agent`): instructions, tool sources, limits and memory.
+- **Agent identity** (`ftb-agent-identity`, config): the agent's own OAuth client — issuer, client
+  id and secret (credentials, `${NAME}` allowed) — for MCP Clients with *Auth: OAuth*. One per
+  agent, so each agent's access is granted on its own.
+- **Skill** (`ftb-agent-skill`): a name, when to use it, and instructions in markdown, for the
+  agents wired to its input. The model sees the name and *Use when*, and loads the instructions with
+  the tool `load_skill` when a task matches.
+- **LLM-Agent** (`ftb-agent`): instructions, limits and memory.
   - Output 1 is the answer, with the incoming message passed through.
   - Output 2 sends one progress message per tool call, without arguments.
+  - Output 3, *tools & skills*, is never sent on. Wire it to MCP Client and Skill nodes.
 
 ## Quick start: an agent behind LiteLLM's MCP gateway
 
@@ -39,9 +52,10 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
    - Base URL `http://litellm:4000/v1`.
    - The model.
    - A LiteLLM key for this agent alone, so its cost is booked per agent.
-2. **MCP client:**
+2. **MCP Client**, connection *Remote*:
    - URL `http://litellm:4000/mcp/`.
-   - Headers `{"x-litellm-api-key": "Bearer ${AGENT_KEY}"}`.
+   - Auth *headers*: `{"x-litellm-api-key": "Bearer ${AGENT_KEY}"}`.
+   - Deploy, *Fetch tools*, and check `mcp_tool_search` and `mcp_tool_call`.
    - Give the key the servers it may use (`object_permission.mcp_servers`) and
      `mcp_tool_search_enabled`. The model then sees two tools, `mcp_tool_search` and
      `mcp_tool_call`, instead of every server's list. That halved the cost per question in our
@@ -49,7 +63,7 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
 3. **Agent:**
    - The model.
    - The instructions.
-   - *MCP client*: the gateway, with the filter `mcp_tool_*`.
+   - Wire the agent's third output (*tools & skills*) to the MCP Client's input.
 4. **Expose the agent as an MCP tool** with nodes from node-red-contrib-mcp-server:
    - **MCP In:**
      - parameters `{ "question": string, "session": string }`;
@@ -85,7 +99,9 @@ over 200 000 tokens when we measured it.
   `{{timezone}}`, `{{user}}` (the caller's `sub`) and `{{context}}` (`msg.context`, for knowledge a
   flow looks up first). An unknown placeholder is left as written.
 - Times come from the server clock in the system time zone (`TZ`).
-- *State the time first* puts the current time ahead of the instructions.
+- *Prefix the current time* (on by default) puts one line ahead of the instructions:
+  `Current time: Monday 2026-12-07 14:05 (Europe/Stockholm).` Switch it off when the instructions
+  use `{{now}}` themselves.
 
 **The caller's identity.** With *Expose claims* on MCP In, `msg.jwtClaims` reaches the agent:
 - `sub` goes to the model endpoint as `user`;
@@ -96,18 +112,58 @@ over 200 000 tokens when we measured it.
 **Correlation.** `msg.correlationId` (or `_msgid`) follows the run into the model call's metadata and
 onto the output.
 
-### Tool sources
+### OAuth with the agent's own identity
 
-An agent has two tool sources, each with a filter: one **MCP client** and one **Local tools**
-(an MCP Server node). Both are ordinary config properties, so Node-RED tracks them as used by the
-agent and includes them in exports. A filter is a comma-separated list of names or
-globs, with `!` to exclude, for example `mcp_tool_*` or `list_*, !list_secrets`. An empty filter
-takes every tool.
+*Auth: OAuth* on a remote MCP Client uses an **Agent identity**: a confidential client at the
+authorization server, granted machine-to-machine (client credentials) access to the MCP servers'
+APIs. The agent then acts with the access granted to it, not with that of whoever built the flow.
 
-- **MCP client:** a remote server, typically a gateway. A source that cannot be listed is skipped with a warning, and the
-  agent runs without it.
-- **Local tools:** an MCP Server node in this Node-RED. Its tools are called in-process, the way
-  MCP Call does it, without HTTP or a token.
+- The node reads the server's protected resource metadata (RFC 9728: the well-known URL, or the one
+  in the 401's `WWW-Authenticate`), checks that it names the identity's issuer — the secret goes
+  nowhere else — and finds the token endpoint (RFC 8414, or OpenID discovery).
+- It asks for a token with `resource` set to the server (RFC 8707). Pocket ID, for one, gives a
+  token for the client itself without it.
+- **Scope** is empty by default, and the token carries what the client is granted. Pocket ID
+  refuses the whole request if one asked-for scope is not granted, so do not copy the server's
+  `scopes_supported` into it.
+- Tokens are kept in memory, asked for again 60 s before they expire and once on a 401. There is no
+  refresh token and nothing is written to disk. *Fetch tools* shows whom the token is for, its
+  scope and how long it lasts.
+
+### Tools and skills
+
+**Wired from the agent.** The agent's third output, *tools & skills*, is wired to the MCP Client and
+Skill nodes it may use — directly, or through link nodes (link out → link in, across tabs too) and
+junctions. A wire through any other node does not count, so a tool node behind a switch is not a
+tool of the agent, and neither is one wired to the answer output. Nothing is ever sent on the
+output. The agent reads its wiring from the deployed configuration on every run, so redeploying a
+tool node alone ("modified nodes") is enough. Wiring is read rather than announced: a message sent
+at start-up to a node not yet created is dropped without an error, and a modified-nodes deploy
+restarts only what changed. A tool node and an agent in the same subflow work; a wire across a
+subflow boundary does not.
+
+Several agents can be wired to one MCP Client, and an agent can be wired to several. Two tools with
+the same name are offered as `name` and `name_2`, with a warning.
+
+**Skills.** A Skill node is instructions for one kind of task: a name, *Use when* (one or two
+sentences on when it applies), and the instructions in markdown. The instructions are not sent on
+every call. A section after the agent's instructions lists each wired skill's name and *Use when*,
+and the model gets one tool, `load_skill`, that answers a skill's instructions. A long procedure
+then costs tokens only in the runs that need it. Two skills with the same name: the first is kept,
+with a warning. Placeholders are not filled in in a skill. Skills have no tools of their own yet;
+the agent's tools are the ones wired to it.
+
+**Approved tools.** *Fetch tools* lists what the server offers, marked *read* or *write* where the
+server says (MCP's `readOnlyHint`, or what MCP In, MCP Admin and hal2 report). The first time, the
+tools that only read are checked. A tool the server adds later is not offered until someone checks
+it, and the node's status counts the ones waiting (`4 of 18 tools, 2 new not approved`). *All*
+offers everything, later tools included. A call to a tool that is not approved is refused even if
+the model names it.
+
+- **Remote:** a source that cannot be listed is skipped with a warning, and the agent runs without
+  it.
+- **Node-RED:** the tools are called in-process, the way MCP Call does it, without HTTP or a token.
+  An MCP Admin node offers only its own tools; an MCP Server node offers all of its tools.
 
 **Specialists.** An agent exposed through MCP In on a local server is a tool for every other agent.
 A coordinator hands over to it by calling the tool, and the specialist runs with its own model,
@@ -117,9 +173,10 @@ instructions and tools, whoever called it.
 and so is nesting deeper than 5 levels. The call chain is tracked with `AsyncLocalStorage`, so it
 holds across Node-RED's message delivery.
 
-**Local tools are not gated.** The claim and scope gates of an MCP Server guard its HTTP route, and
-this path enters behind that route, just as MCP Call does. Use the filter to decide what an agent
-may reach.
+**Local tools are not gated by the server.** The claim and scope gates of an MCP Server guard its
+HTTP route, and this path enters behind that route, just as MCP Call does. The approved list
+decides what an agent may reach. The caller's `msg.jwtClaims` are passed to the tool, so a flow
+behind MCP In with *Expose claims* sees who asked.
 
 ### Memory
 
@@ -144,17 +201,21 @@ may reach.
   added without changing the agent. Under the inbound/outbound split, the A2A server would go next
   to MCP Server and the A2A client here.
 - **Built-in tool search.** LiteLLM's gateway does it. A local search would matter for an agent that
-  is connected directly to many tools.
+  is wired directly to many tools.
+- **An API Client** node that offers a REST API (OpenAPI operations) as tools. Until then, a tool
+  built as a flow behind MCP In on a local MCP server does the job.
 - **Knowledge / RAG.** Use an MCP tool, such as a memory or search server, or look the knowledge up
   in the flow and pass it as `msg.context`.
 - **Approval of write actions.** A flow can wait for one in front of a tool. The agent has no step
   that pauses for approval.
-- **An OAuth client for MCP servers.** Use a gateway that holds the servers' credentials.
+- **OAuth with a person's login** (authorization code) in MCP Client, for servers without
+  machine-to-machine access. The agent's own identity (client credentials) is in.
+- **Skills from SKILL.md files, and tools per skill** (offered only once the skill is loaded).
+  Skill nodes hold their text themselves for now.
 - **Streaming** of the answer.
 
 ## Caveats
 
-- One MCP client per agent. Put several servers behind a gateway.
 - Two messages with the same session at the same time both read the same history, and the one that
   finishes last wins.
 

@@ -10,18 +10,16 @@
     <div class="form-row" style="margin-bottom:0;">
         <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
     </div>
+    <div class="form-row" style="margin-bottom:4px;">
+        <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top; margin-left:4px;">
+        <label for="node-input-prefixTime" style="width:auto;">Prefix the current time</label>
+    </div>
     <div class="form-row">
         <textarea id="node-input-instructions" rows="12" style="width:100%; font-family:monospace; font-size:12px; resize:vertical;"></textarea>
     </div>
     <div class="form-row">
-        <label for="node-input-mcpClient"><i class="fa fa-wrench"></i> MCP client</label>
-        <input type="text" id="node-input-mcpClient" style="width:calc(70% - 160px)">
-        <input type="text" id="node-input-mcpFilter" placeholder="filter: all tools" style="width:150px">
-    </div>
-    <div class="form-row">
-        <label for="node-input-localServer"><i class="fa fa-wrench"></i> Local tools</label>
-        <input type="text" id="node-input-localServer" style="width:calc(70% - 160px)">
-        <input type="text" id="node-input-localFilter" placeholder="filter: all tools" style="width:150px">
+        <label><i class="fa fa-wrench"></i> Tools &amp; skills</label>
+        <div id="ftb-agent-tools" style="display:inline-block; width:70%; vertical-align:top; font-size:12px;"></div>
     </div>
 
     <div class="form-row">
@@ -61,11 +59,6 @@
     <div class="form-row">
         <label for="node-input-capChars"><i class="fa fa-scissors"></i> Cap results</label>
         <input type="text" id="node-input-capChars" style="width:90px"> characters
-    </div>
-    <div class="form-row">
-        <label><i class="fa fa-clock-o"></i> Time</label>
-        <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top;">
-        <label for="node-input-prefixTime" style="width:auto;">State the time first</label>
     </div>
     <div class="form-row">
         <label for="node-input-onError"><i class="fa fa-exclamation-triangle"></i> On error</label>
@@ -113,6 +106,7 @@
             </dl>
         </li>
         <li>Progress: one message per tool call, <code>{ label, tool, step }</code>, without arguments.</li>
+        <li>Tools &amp; skills: never sent on. Wire it to MCP Client and Skill nodes.</li>
     </ol>
 
     <h3>Instructions</h3>
@@ -127,20 +121,28 @@
         <dt>{{context}}</dt><dd><code>msg.context</code>, as text.</dd>
     </dl>
     <p>Times come from the server clock in the system time zone (<code>TZ</code> in the container,
-    otherwise the host's). An unknown placeholder is left as written, so a typo shows in the prompt.
-    <strong>State the time first</strong> puts one line with the current time ahead of the
-    instructions; switch it off when the instructions use <code>{{now}}</code> themselves.</p>
+    otherwise the host's). An unknown placeholder is left as written, so a typo shows in the prompt.</p>
+    <p><strong>Prefix the current time</strong> (on by default) puts one line ahead of the
+    instructions, since a model cannot know the time and guesses wrong:</p>
+    <pre>Current time: Monday 2026-12-07 14:05 (Europe/Stockholm).</pre>
+    <p>Switch it off when the instructions state the time themselves with <code>{{now}}</code>, or
+    the model gets it twice.</p>
 
-    <h3>Tools</h3>
-    <p>Two sources, each with a filter. <strong>MCP client</strong> is a remote server, typically a
-    gateway such as LiteLLM's. <strong>Local tools</strong> is an MCP Server node in this Node-RED,
-    whose tools are called in-process like MCP Call does — so another agent behind MCP In on that
-    server is a tool here, and runs with its own model, instructions and tools. The filter takes names
-    or globs, comma-separated, with <code>!</code> to exclude: <code>mcp_tool_*</code>,
-    <code>!delete_*</code>. Empty takes all.</p>
-    <p>Local tools are not gated: the claim gates of the MCP Server guard its HTTP route, and this
-    path enters behind it, as MCP Call does. Choose with the filter what an agent may reach. An agent
-    that would reach itself through a local tool is refused, as is nesting deeper than 5.</p>
+    <h3>Tools and skills</h3>
+    <p>The third output, <em>tools &amp; skills</em>, is wired to what the agent may use, directly or
+    through link nodes and junctions (a wire through any other node does not count). Nothing is sent
+    on it; the dialog lists what it reaches. It is looked up on every run, so redeploying a tool or
+    skill node alone is enough.</p>
+    <ul>
+        <li><strong>MCP Client</strong>: the approved tools of one MCP server, remote or in this
+        Node-RED.</li>
+        <li><strong>Skill</strong>: instructions for one kind of task. The model sees each skill's
+        name and description after the instructions, and loads a skill with the tool
+        <code>load_skill</code> when a task matches it.</li>
+    </ul>
+    <p>Another agent behind MCP In on a local MCP server is a tool like any other, and runs with its
+    own model, instructions, tools and skills. An agent that would reach itself that way is refused,
+    as is nesting deeper than 5.</p>
 
     <h3>Limits</h3>
     <dl class="message-properties">
@@ -164,6 +166,32 @@
 
 <script type="text/javascript">
 (function () {
+    // The nodes wired to an agent's tools & skills output, directly or through link nodes and
+    // junctions — the same search the runtime does (lib/wiring.js).
+    const TOOLS_PORT = 2;
+    function wiredTo(agent) {
+        const found = [];
+        const seen = new Set([agent.id]);
+        const passThrough = n => n.type === 'link in' || n.type === 'junction'
+            || (n.type === 'link out' && (!n.mode || n.mode === 'link'));
+        const next = (n, port) => {
+            const out = RED.nodes.filterLinks(port === undefined ? { source: n } : { source: n, sourcePort: port })
+                .map(l => l.target);
+            if (n.type === 'link out') (n.links || []).forEach(id => { const o = RED.nodes.node(id); if (o) out.push(o); });
+            return out;
+        };
+        const queue = next(agent, TOOLS_PORT);
+        while (queue.length) {
+            const n = queue.shift();
+            if (!n || seen.has(n.id)) continue;
+            seen.add(n.id);
+            if (n.d) continue;
+            if (passThrough(n)) queue.push(...next(n));
+            else if (n.type === 'ftb-agent-mcp' || n.type === 'ftb-agent-skill') found.push(n);
+        }
+        return found;
+    }
+
     RED.nodes.registerType('ftb-agent', {
         category: 'AI agents',
         color: '#b3b3ff',
@@ -172,10 +200,6 @@
             name:         { value: '' },
             model:        { value: '', type: 'ftb-agent-model', required: true },
             instructions: { value: '' },
-            mcpClient:    { value: '', type: 'ftb-mcp-client', required: false },
-            mcpFilter:    { value: '' },
-            localServer:  { value: '', type: 'ftb-mcp-server', required: false },
-            localFilter:  { value: '' },
             input:        { value: 'payload' },
             inputType:    { value: 'msg' },
             session:      { value: 'sessionId' },
@@ -191,12 +215,33 @@
             onError:      { value: 'output' }
         },
         inputs: 1,
-        outputs: 2,
-        outputLabels: ['answer', 'progress'],
+        outputs: 3,
+        outputLabels: ['answer', 'progress', 'tools & skills: wire to MCP Client and Skill nodes'],
         icon: 'font-awesome/fa-user-circle-o',
         label: function () { return this.name || 'LLM-Agent'; },
         oneditprepare: function () {
             const node = this;
+            const wired = wiredTo(node);
+            const list = $('#ftb-agent-tools');
+            if (!wired.length) {
+                list.text('None wired. Wire the third output (tools & skills) to MCP Client and Skill nodes.');
+            } else {
+                wired.forEach(function (t) {
+                    let icon, text;
+                    if (t.type === 'ftb-agent-skill') {
+                        icon = 'fa-book';
+                        text = (t.name || 'Skill') + ' (skill)';
+                    } else {
+                        const a = t.access || {};
+                        const what = a.mode === 'all' ? 'all tools' : (a.allow || []).length + ' approved';
+                        icon = 'fa-wrench';
+                        text = (t.name || (t.connection === 'remote' ? t.url : 'MCP Client'))
+                            + ' (' + (t.connection === 'remote' ? 'remote' : 'Node-RED') + ', ' + what + ')';
+                    }
+                    $('<div>').append($('<i class="fa ' + icon + '">'))
+                        .append(document.createTextNode(' ' + text)).appendTo(list);
+                });
+            }
             $('#node-input-input').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str'],
                 typeField: '#node-input-inputType' });
             $('#node-input-session').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str',

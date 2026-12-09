@@ -1,7 +1,7 @@
 {
   "name": "@frtnbach/node-red-contrib-agents",
-  "version": "0.2.0",
-  "description": "LLM agent nodes for Node-RED: an agent loop against any OpenAI-compatible endpoint (LiteLLM and the like), remote MCP servers as tools, the MCP tools of this Node-RED in-process, and session memory in the context store. No SDKs, no LangChain.",
+  "version": "0.3.0",
+  "description": "LLM agent nodes for Node-RED: an agent loop against any OpenAI-compatible endpoint (LiteLLM and the like), MCP Client nodes as tools — remote servers over HTTP, with headers or OAuth as the agent's own identity, or the MCP servers of this Node-RED in-process — with a list of approved tools, Skill nodes loaded when a task needs them, and session memory in the context store. No SDKs, no LangChain.",
   "keywords": [
     "node-red",
     "agent",
@@ -42,7 +42,9 @@
     "version": ">=4.0.0",
     "nodes": {
       "ftb-agent-model": "nodes/agent-model.js",
-      "ftb-mcp-client": "nodes/mcp-client.js",
+      "ftb-agent-identity": "nodes/agent-identity.js",
+      "ftb-agent-mcp": "nodes/agent-mcp.js",
+      "ftb-agent-skill": "nodes/agent-skill.js",
       "ftb-agent": "nodes/agent.js"
     }
   },

@@ -1,0 +1,70 @@
+'use strict';
+
+const assert = require('node:assert');
+const { createAccess, defaultAllow, statusText, normalize } = require('../lib/tool-access');
+const { readOnlyOf, localSource, withAccess } = require('../lib/tool-source');
+
+const tools = names => names.map(name => ({ name }));
+
+describe('lib/tool-access', function () {
+    it('offers only approved tools, and counts tools added since as new', function () {
+        const a = createAccess({ mode: 'approved', allow: ['get'], known: ['get', 'set'] });
+        assert.ok(a.allows('get'));
+        assert.ok(!a.allows('set'));
+        assert.ok(!a.allows('added_later'));
+        const s = a.summarize(tools(['get', 'set', 'added_later']));
+        assert.deepStrictEqual(s, { total: 3, offered: 1, unreviewed: ['added_later'] });
+        assert.strictEqual(statusText(s), '1 of 3 tools, 1 new not approved');
+    });
+
+    it('offers everything in mode all, later tools included', function () {
+        const a = createAccess({ mode: 'all' });
+        assert.ok(a.allows('anything'));
+        assert.deepStrictEqual(a.summarize(tools(['x', 'y'])), { total: 2, offered: 2, unreviewed: [] });
+    });
+
+    it('defaults to approved with nothing allowed, and checks reading tools first', function () {
+        assert.deepStrictEqual(normalize(undefined), { mode: 'approved', allow: [], known: [] });
+        assert.ok(!createAccess(undefined).allows('x'));
+        assert.deepStrictEqual(defaultAllow([{ name: 'r', readOnly: true }, { name: 'w', readOnly: false }, { name: 'u' }]), ['r']);
+    });
+});
+
+describe('lib/tool-source', function () {
+    it('reads readOnly from MCP annotations, provider metadata or access', function () {
+        assert.strictEqual(readOnlyOf({ annotations: { readOnlyHint: true } }), true);
+        assert.strictEqual(readOnlyOf({ readOnly: false }), false);
+        assert.strictEqual(readOnlyOf({ access: 'read' }), true);
+        assert.strictEqual(readOnlyOf({}), undefined);
+    });
+
+    it('calls a local provider with the claims and turns its envelope into an MCP result', async function () {
+        const seen = [];
+        const provider = {
+            listTools: opts => { seen.push(opts); return [{ name: 'a', readOnly: true, inputSchema: {} }, { name: 'b' }]; },
+            callTool: async (name, args, claims) => name === 'a' ? { ok: true, text: 'A ' + claims.sub } : { ok: false, message: 'nope' }
+        };
+        const src = localSource(() => provider, 'p');
+        assert.deepStrictEqual((await src.list()).map(t => [t.name, t.readOnly]), [['a', true], ['b', undefined]]);
+        assert.deepStrictEqual(seen[0], { meta: true });
+        assert.deepStrictEqual(await src.call('a', {}, { claims: { sub: 'u' } }), { content: [{ type: 'text', text: 'A u' }] });
+        assert.strictEqual((await src.call('b', {}, {})).isError, true);
+    });
+
+    it('says when the provider is not deployed', async function () {
+        await assert.rejects(localSource(() => undefined, 'p').list(), /not deployed/);
+    });
+
+    it('lists only approved tools and refuses a call to any other', async function () {
+        const calls = [];
+        const src = withAccess({
+            label: 'p',
+            list: async () => [{ name: 'ok' }, { name: 'blocked' }],
+            call: async name => { calls.push(name); return { content: [] }; }
+        }, createAccess({ allow: ['ok'], known: ['ok', 'blocked'] }));
+        assert.deepStrictEqual((await src.list()).map(t => t.name), ['ok']);
+        const r = await src.call('blocked', {}, {});
+        assert.strictEqual(r.isError, true);
+        assert.deepStrictEqual(calls, []);
+    });
+});

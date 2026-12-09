@@ -1,0 +1,51 @@
+<script type="text/html" data-template-name="ftb-agent-identity">
+    <div class="form-row">
+        <label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-config-input-name" placeholder="platform agent">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-issuer"><i class="fa fa-university"></i> Issuer</label>
+        <input type="text" id="node-config-input-issuer" placeholder="https://id.example.com">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-clientId"><i class="fa fa-id-card-o"></i> Client id</label>
+        <input type="text" id="node-config-input-clientId" placeholder="${AGENT_CLIENT_ID}">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-clientSecret"><i class="fa fa-key"></i> Client secret</label>
+        <input type="password" id="node-config-input-clientSecret" placeholder="${AGENT_CLIENT_SECRET}">
+    </div>
+</script>
+
+<script type="text/html" data-help-name="ftb-agent-identity">
+    <p>The agent's own identity at an OAuth authorization server: a client with a secret, used by
+    MCP Client nodes with <em>Auth: OAuth</em>. The agent then reaches MCP servers with the access
+    granted to this client, not with the access of the person who built the flow.</p>
+    <p>Use one identity per agent, so each agent's access is granted on its own. In the
+    authorization server: a confidential client, allowed the client credentials grant (machine to
+    machine) on the MCP servers' APIs. It needs no callback URL.</p>
+    <h3>Properties</h3>
+    <dl class="message-properties">
+        <dt>Issuer</dt><dd>The authorization server, as the MCP servers name it in their metadata.
+        The secret is only sent there: an MCP server that names another one is refused.</dd>
+        <dt>Client id, Client secret</dt><dd>Stored as credentials. <code>${NAME}</code> is replaced by
+        the environment variable <code>NAME</code>, so the values can live in the container's
+        environment.</dd>
+    </dl>
+</script>
+
+<script type="text/javascript">
+RED.nodes.registerType('ftb-agent-identity', {
+    category: 'config',
+    paletteLabel: 'Agent identity',
+    defaults: {
+        name:   { value: '' },
+        issuer: { value: '', required: true, validate: v => /^https?:\/\//.test(v) || /^\$\{/.test(v) }
+    },
+    credentials: {
+        clientId:     { type: 'text' },
+        clientSecret: { type: 'password' }
+    },
+    label: function () { return this.name || this.issuer || 'Agent identity'; }
+});
+</script>

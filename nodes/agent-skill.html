@@ -1,0 +1,55 @@
+<script type="text/html" data-template-name="ftb-agent-skill">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="troubleshoot-container">
+    </div>
+    <div class="form-row">
+        <label for="node-input-description"><i class="fa fa-info-circle"></i> Use when</label>
+        <textarea id="node-input-description" rows="3" style="width:70%; resize:vertical;"
+            placeholder="A container is unhealthy, restarting or will not start."></textarea>
+    </div>
+    <div class="form-row" style="margin-bottom:0;">
+        <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
+    </div>
+    <div class="form-row">
+        <textarea id="node-input-instructions" rows="16" style="width:100%; font-family:monospace; font-size:12px; resize:vertical;"></textarea>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="ftb-agent-skill">
+    <p>Instructions for one kind of task, for the LLM-Agents wired to this node. Wire an agent's
+    <em>tools &amp; skills</em> output (the third) to this node's input, directly or through link
+    nodes and junctions. Nothing is ever sent to it: the wire says which agents have the skill.</p>
+    <p>The agent does not put the instructions in every prompt. The model sees the skill's
+    <strong>Name</strong> and <strong>Use when</strong> in the system prompt and loads the
+    instructions with the tool <code>load_skill</code> when a task matches, so a long procedure costs
+    tokens only in the runs that need it.</p>
+
+    <h3>Properties</h3>
+    <dl class="message-properties">
+        <dt>Name</dt><dd>What the model calls the skill. Short and unique among the skills an agent
+        is wired to; with two of the same name the agent keeps the first.</dd>
+        <dt>Use when</dt><dd>When the skill applies, in one or two sentences. This is all the model
+        has to decide on, so name the situations, not just the subject.</dd>
+        <dt>Instructions</dt><dd>The procedure, as markdown: steps, which tools to use in what
+        order, what to check, how to answer. Placeholders are not filled in.</dd>
+    </dl>
+</script>
+
+<script type="text/javascript">
+RED.nodes.registerType('ftb-agent-skill', {
+    category: 'AI agents',
+    color: '#d1b3ff',
+    paletteLabel: 'Skill',
+    defaults: {
+        name:         { value: '', required: true },
+        description:  { value: '', required: true },
+        instructions: { value: '' }
+    },
+    inputs: 1,
+    outputs: 0,
+    inputLabels: 'from an LLM-Agent\'s tools & skills output',
+    icon: 'font-awesome/fa-book',
+    label: function () { return this.name || 'Skill'; }
+});
+</script>

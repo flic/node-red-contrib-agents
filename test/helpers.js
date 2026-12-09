@@ -32,9 +32,11 @@ function sse(events, init) {
 function fakeFetch(handler) {
     const calls = [];
     const fn = async (url, init) => {
-        const body = init && init.body ? JSON.parse(init.body) : undefined;
+        const raw = init && init.body;
+        let body;
+        if (raw) { try { body = JSON.parse(raw); } catch { body = undefined; } }
         const headers = Object.assign({}, init && init.headers);
-        const call = { url, method: (init && init.method) || 'GET', headers, body };
+        const call = { url, method: (init && init.method) || 'GET', headers, body, raw };
         calls.push(call);
         return handler(call, calls.length);
     };

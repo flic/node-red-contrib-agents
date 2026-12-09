@@ -36,11 +36,29 @@
     },
     {
         "id": "ex_gw",
-        "type": "ftb-mcp-client",
+        "type": "ftb-agent-mcp",
+        "z": "ex_tab",
         "name": "LiteLLM MCP gateway",
+        "connection": "remote",
+        "provider": "",
         "url": "http://litellm:4000/mcp/",
+        "auth": "headers",
         "timeout": "60",
-        "cacheSeconds": "300"
+        "cacheSeconds": "300",
+        "access": {
+            "mode": "approved",
+            "allow": [
+                "mcp_tool_search",
+                "mcp_tool_call"
+            ],
+            "known": [
+                "mcp_tool_search",
+                "mcp_tool_call"
+            ]
+        },
+        "x": 620,
+        "y": 180,
+        "wires": []
     },
     {
         "id": "ex_in",
@@ -58,7 +76,11 @@
         "topic": "",
         "x": 150,
         "y": 100,
-        "wires": [["ex_agent"]]
+        "wires": [
+            [
+                "ex_agent"
+            ]
+        ]
     },
     {
         "id": "ex_agent",
@@ -67,10 +89,6 @@
         "name": "platform agent",
         "model": "ex_model",
         "instructions": "You are the platform agent. You answer about the containers, images and updates on the servers. Answer briefly and concretely.\n\n- Fetch fresh data. Do not guess.\n- Ask narrowly: filter by status and limit, never list everything unfiltered.\n\n## Tools\nThe tools are reached through two: search with mcp_tool_search (describe what you need, or give the tool names) and call with mcp_tool_call, using the name the search returned and its arguments. Search for several tools at once when you know which you need.",
-        "mcpClient": "ex_gw",
-        "mcpFilter": "mcp_tool_*",
-        "localServer": "",
-        "localFilter": "",
         "input": "payload",
         "inputType": "msg",
         "session": "payload.session",
@@ -86,7 +104,17 @@
         "onError": "output",
         "x": 380,
         "y": 100,
-        "wires": [["ex_out"], ["ex_progress"]]
+        "wires": [
+            [
+                "ex_out"
+            ],
+            [
+                "ex_progress"
+            ],
+            [
+                "ex_gw"
+            ]
+        ]
     },
     {
         "id": "ex_out",

@@ -3,14 +3,17 @@
 // sources, the answer out. msg is passed through, so a flow from MCP In through this node to
 // MCP Out answers the tool call with msg._mcpCallId intact.
 //
-// Tool sources are remote MCP servers (ftb-mcp-client) and the MCP tools deployed in this
-// Node-RED (an ftb-mcp-server node, called in-process like MCP Call does). Another agent exposed
-// through MCP In on such a server is a tool like any other — that is how a coordinator hands over
-// to a specialist, which runs with its own model, instructions and tools whoever calls it.
+// Tools and skills come from the nodes wired to the agent's third output (MCP Client and Skill,
+// lib/wiring.js), looked up on every run, so a tool node redeployed on its own is picked up
+// without restarting the agent. Another agent exposed through MCP In on a local MCP server is a tool like any other —
+// that is how a coordinator hands over to a specialist, which runs with its own model,
+// instructions and tools whoever calls it.
 
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { runAgent } = require('../lib/agent-loop');
 const { buildToolset } = require('../lib/tools');
+const { wiredNodes } = require('../lib/wiring');
+const { collectSkills, skillsPrompt, skillSource } = require('../lib/skills');
 const { createSessionStore } = require('../lib/memory');
 const { buildSystemPrompt } = require('../lib/template');
 
@@ -28,33 +31,6 @@ function inputText(value) {
         for (const k of TEXT_FIELDS) if (typeof value[k] === 'string') return value[k];
     }
     return JSON.stringify(value);
-}
-
-// An ftb-mcp-server node as a tool source. Its flow-side surface answers the envelope
-// { ok, content | text } or { ok: false, message } (lib/tool-result.js in that package).
-function localSource(server, filter, label) {
-    return {
-        label,
-        filter,
-        list: async () => (typeof server.listTools === 'function' ? server.listTools() : []),
-        call: async (name, args, ctx) => {
-            const r = await server.callTool(name, args, ctx.claims || null);
-            if (!r || r.ok === false) {
-                return { isError: true, content: [{ type: 'text', text: (r && r.message) || 'Tool failed' }] };
-            }
-            if (Array.isArray(r.content)) return { content: r.content };
-            return { content: [{ type: 'text', text: r.text === undefined ? '' : String(r.text) }] };
-        }
-    };
-}
-
-function remoteSource(client, filter) {
-    return {
-        label: typeof client.label === 'function' ? client.label() : 'MCP',
-        filter,
-        list: signal => client.listTools(signal),
-        call: (name, args, ctx, signal) => client.callTool(name, args, signal)
-    };
 }
 
 module.exports = function (RED) {
@@ -87,26 +63,16 @@ module.exports = function (RED) {
             ttlMs: (config.ttlHours === '' || config.ttlHours === undefined ? 168 : Number(config.ttlHours)) * 3600 * 1000
         });
 
-        // Two tool sources, each a config property of its own so that Node-RED counts the agent as a
-        // user of the config node (a list of ids is invisible to it, and the editor offered the
-        // client for deletion as unused).
-        const sources = [];
-        if (config.mcpClient) {
-            const client = RED.nodes.getNode(config.mcpClient);
-            if (!client || typeof client.listTools !== 'function') {
-                node.warn('MCP client ' + config.mcpClient + ' is not deployed; the agent runs without it.');
-            } else {
-                sources.push(remoteSource(client, config.mcpFilter));
+        // What the tools & skills output is wired to, now: tool sources and skills.
+        const wired = () => {
+            const sources = [];
+            const skills = [];
+            for (const n of wiredNodes(RED, node)) {
+                if (typeof n.agentToolSource === 'function') sources.push(n.agentToolSource());
+                if (typeof n.agentSkill === 'function') skills.push(n.agentSkill());
             }
-        }
-        if (config.localServer) {
-            const server = RED.nodes.getNode(config.localServer);
-            if (!server || typeof server.callTool !== 'function') {
-                node.warn('MCP server ' + config.localServer + ' is not deployed; the agent runs without its tools.');
-            } else {
-                sources.push(localSource(server, config.localFilter, 'local:' + (server.name || config.localServer)));
-            }
-        }
+            return { sources, ...collectSkills(skills) };
+        };
 
         if (!model) {
             node.status({ fill: 'red', shape: 'ring', text: 'no model' });
@@ -137,7 +103,7 @@ module.exports = function (RED) {
                     ? 'Refused: agent "' + name + '" is already part of this call chain and would call itself.'
                     : 'Refused: agents are nested ' + outer.length + ' deep, the limit is ' + MAX_DEPTH + '.';
                 msg.agent = { error: msg.payload, durationMs: 0 };
-                send([msg, null]);
+                send([msg, null, null]);
                 return done();
             }
 
@@ -160,13 +126,15 @@ module.exports = function (RED) {
                 const memoryKey = sessionId ? ((claims && claims.sub) || 'anonymous') + ':' + sessionId : undefined;
 
                 const history = sessions && memoryKey ? await sessions.load(memoryKey) : [];
+                const { sources, skills, warnings: skillWarnings } = wired();
                 const system = buildSystemPrompt(config.instructions || '', {
                     user: claims && claims.sub,
                     context: msg.context,
                     prefixTime: config.prefixTime !== false
-                });
+                }) + skillsPrompt(skills);
 
-                const toolset = await buildToolset(sources, ctrl.signal);
+                const toolset = await buildToolset(skills.length ? sources.concat(skillSource(skills)) : sources, ctrl.signal);
+                toolset.warnings.unshift(...skillWarnings);
                 for (const w of toolset.warnings) node.warn(w);
 
                 const result = await chain.run(outer.concat(node.id), () => runAgent({
@@ -187,7 +155,7 @@ module.exports = function (RED) {
                         send([null, {
                             topic: 'progress', payload: p, agent: name,
                             sessionId, correlationId, _mcpCallId: msg._mcpCallId
-                        }]);
+                        }, null]);
                     }
                 }));
 
@@ -200,7 +168,7 @@ module.exports = function (RED) {
                     stepLimitReached: result.stepLimitReached, warnings: toolset.warnings,
                     durationMs: Date.now() - started
                 };
-                send([msg, null]);
+                send([msg, null, null]);
                 node.status({ fill: 'green', shape: 'dot', text: ((Date.now() - started) / 1000).toFixed(1) + ' s, '
                     + result.modelCalls + ' calls' });
                 done();
@@ -214,7 +182,7 @@ module.exports = function (RED) {
                     node.warn(reason);
                     msg.payload = 'The agent could not answer: ' + reason;
                     msg.agent = { name, sessionId, error: reason, durationMs: Date.now() - started };
-                    send([msg, null]);
+                    send([msg, null, null]);
                     done();
                 }
             } finally {
@@ -236,5 +204,4 @@ module.exports = function (RED) {
 };
 
 module.exports.inputText = inputText;
-module.exports.localSource = localSource;
 module.exports.chain = chain;

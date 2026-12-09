@@ -1,0 +1,252 @@
+<script type="text/html" data-template-name="ftb-agent-mcp">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="name">
+    </div>
+    <div class="form-row">
+        <label for="node-input-connection"><i class="fa fa-plug"></i> Connection</label>
+        <select id="node-input-connection" style="width:70%">
+            <option value="local">Node-RED (this instance)</option>
+            <option value="remote">Remote (HTTP)</option>
+        </select>
+    </div>
+
+    <div class="form-row ftb-agent-mcp-local">
+        <label for="node-input-provider"><i class="fa fa-server"></i> MCP server</label>
+        <select id="node-input-provider" style="width:70%"></select>
+    </div>
+
+    <div class="form-row ftb-agent-mcp-remote">
+        <label for="node-input-url"><i class="fa fa-globe"></i> URL</label>
+        <input type="text" id="node-input-url" placeholder="http://litellm:4000/mcp/" style="width:70%">
+    </div>
+    <div class="form-row ftb-agent-mcp-remote">
+        <label for="node-input-auth"><i class="fa fa-key"></i> Auth</label>
+        <select id="node-input-auth" style="width:70%">
+            <option value="none">none</option>
+            <option value="headers">headers</option>
+            <option value="oauth">OAuth (agent identity)</option>
+        </select>
+    </div>
+    <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-oauth">
+        <label for="node-input-identity">&nbsp;&nbsp;Identity</label>
+        <input type="text" id="node-input-identity" style="width:70%">
+    </div>
+    <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-oauth">
+        <label for="node-input-scope">&nbsp;&nbsp;Scope</label>
+        <input type="text" id="node-input-scope" placeholder="what the client is granted" style="width:70%">
+    </div>
+    <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-headers">
+        <label for="node-input-headers">&nbsp;&nbsp;Headers</label>
+        <input type="password" id="node-input-headers" placeholder='{"Authorization": "Bearer ${MCP_KEY}"}' style="width:70%">
+    </div>
+    <div class="form-row ftb-agent-mcp-remote">
+        <label for="node-input-timeout"><i class="fa fa-clock-o"></i> Timeout (s)</label>
+        <input type="text" id="node-input-timeout" style="width:60px">
+        <label for="node-input-cacheSeconds" style="width:auto; margin-left:12px;">Cache list (s)</label>
+        <input type="text" id="node-input-cacheSeconds" style="width:60px">
+    </div>
+
+    <div class="form-row">
+        <label for="ftb-agent-mcp-mode"><i class="fa fa-check-square-o"></i> Tools</label>
+        <select id="ftb-agent-mcp-mode" style="width:70%">
+            <option value="approved">approved ones only</option>
+            <option value="all">all, including ones added later</option>
+        </select>
+    </div>
+    <div class="form-row">
+        <label>&nbsp;</label>
+        <button type="button" class="red-ui-button" id="ftb-agent-mcp-fetch"><i class="fa fa-refresh"></i> Fetch tools</button>
+        <span id="ftb-agent-mcp-select" style="margin-left:10px; display:none;">
+            <a href="#" id="ftb-agent-mcp-read">reading ones</a> ·
+            <a href="#" id="ftb-agent-mcp-allnone">all / none</a>
+        </span>
+    </div>
+    <div class="form-row">
+        <div id="ftb-agent-mcp-tools" style="max-height:300px; overflow:auto; font-size:12px;"></div>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="ftb-agent-mcp">
+    <p>The tools of one MCP server, for the LLM-Agents wired to this node. Wire an agent's
+    <em>tools &amp; skills</em> output (the third) to this node's input — directly, or through link
+    nodes and junctions. Nothing is ever sent to it: the wire says which agents may use these tools.
+    Several agents can be wired to one node, and two nodes for the same server can give two agents
+    different tools.</p>
+
+    <h3>Connection</h3>
+    <dl class="message-properties">
+        <dt>Node-RED</dt>
+        <dd>An MCP server in this Node-RED, called in-process without a token: an MCP Server or
+        MCP Admin node of <code>node-red-contrib-mcp-server</code>, or a hal2 event handler. The
+        list shows the deployed ones. The servers' claim and scope gates guard their HTTP route; here
+        the approved list is the gate. The caller's <code>msg.jwtClaims</code> reach the tool, so a
+        flow behind MCP In with <em>Expose claims</em> sees who asked.</dd>
+        <dt>Remote</dt>
+        <dd>A server over Streamable HTTP. <strong>Headers</strong> is a JSON object sent with every
+        request, usually the key: <code>{"x-litellm-api-key": "Bearer ${LITELLM_KEY}"}</code>.
+        <code>${NAME}</code> is replaced by the environment variable (flow, group or process), so the
+        key can live outside Node-RED. Stored as a credential. <strong>Cache list</strong>: how long
+        the tool list is kept, default 300 s.</dd>
+        <dt>Remote, OAuth</dt>
+        <dd>The agent's own identity (an <strong>Agent identity</strong> config node: a client with a
+        secret) and the client credentials grant. The node reads the server's protected resource
+        metadata, asks the authorization server it names for a token for this server
+        (<code>resource</code>), and asks again before the token expires or when the server answers
+        401. The identity's issuer must be the one the server names, or nothing is sent.
+        <strong>Scope</strong> is usually empty: the token then carries what the client is granted.
+        A scope the client is not granted makes the whole request fail.</dd>
+    </dl>
+
+    <h3>Tools</h3>
+    <p><strong>Fetch tools</strong> lists what the server offers, marked <em>read</em> or
+    <em>write</em> where the server says. Check the ones the agent may use. The first time, the
+    tools that only read are checked and the rest are not. A tool the server adds later is not
+    offered until someone checks it; the node's status says how many wait, e.g.
+    <code>4 of 18 tools, 2 new not approved</code>. <em>All</em> offers every tool, later ones
+    included.</p>
+    <p>A remote server's list uses the deployed connection, so deploy before fetching. A local
+    server's list needs only that server to be deployed.</p>
+</script>
+
+<script type="text/javascript">
+(function () {
+    function badge(text, color) {
+        return $('<span>').text(text).css({ 'font-size': '10px', padding: '0 4px', 'margin-left': '4px',
+            'border-radius': '3px', border: '1px solid ' + color, color: color });
+    }
+
+    RED.nodes.registerType('ftb-agent-mcp', {
+        category: 'AI agents',
+        color: '#b3d1ff',
+        paletteLabel: 'MCP Client',
+        defaults: {
+            name:         { value: '' },
+            connection:   { value: 'local' },
+            provider:     { value: '' },
+            url:          { value: '', validate: function (v) { return this.connection !== 'remote' || /^https?:\/\//.test(v); } },
+            auth:         { value: 'none' },
+            identity:     { value: '', type: 'ftb-agent-identity', required: false,
+                            validate: function (v) { return this.auth !== 'oauth' || this.connection !== 'remote' || !!v; } },
+            scope:        { value: '' },
+            timeout:      { value: '60', validate: v => v === '' || /^\d+$/.test(v) },
+            cacheSeconds: { value: '300', validate: v => v === '' || /^\d+$/.test(v) },
+            access:       { value: { mode: 'approved', allow: [], known: [] } }
+        },
+        credentials: {
+            headers: { type: 'password' }
+        },
+        inputs: 1,
+        outputs: 0,
+        inputLabels: 'from an LLM-Agent\'s tools & skills output',
+        icon: 'font-awesome/fa-wrench',
+        label: function () {
+            return this.name || (this.connection === 'remote' ? (this.url || 'MCP Client') : 'MCP Client');
+        },
+        oneditprepare: function () {
+            const node = this;
+            const access = node.access || { mode: 'approved', allow: [], known: [] };
+            let shown = null;   // the tools in the list, once fetched
+
+            const toggle = () => {
+                const remote = $('#node-input-connection').val() === 'remote';
+                $('.ftb-agent-mcp-local').toggle(!remote);
+                $('.ftb-agent-mcp-remote').toggle(remote);
+                $('.ftb-agent-mcp-headers').toggle(remote && $('#node-input-auth').val() === 'headers');
+                $('.ftb-agent-mcp-oauth').toggle(remote && $('#node-input-auth').val() === 'oauth');
+            };
+            $('#node-input-connection, #node-input-auth').on('change', toggle);
+            toggle();
+            $('#ftb-agent-mcp-mode').val(access.mode === 'all' ? 'all' : 'approved');
+
+            const providerSelect = $('#node-input-provider');
+            $('<option>').val('').text('— choose —').appendTo(providerSelect);
+            if (node.provider) $('<option>').val(node.provider).text(node.provider).appendTo(providerSelect);
+            providerSelect.val(node.provider || '');
+            $.getJSON('ftb-agents/providers').done(function (data) {
+                providerSelect.empty();
+                $('<option>').val('').text(data.providers.length ? '— choose —' : 'no MCP server deployed').appendTo(providerSelect);
+                data.providers.forEach(p => $('<option>').val(p.id).text(p.label).appendTo(providerSelect));
+                if (node.provider && !data.providers.some(p => p.id === node.provider)) {
+                    $('<option>').val(node.provider).text(node.provider + ' (not deployed)').appendTo(providerSelect);
+                }
+                providerSelect.val(node.provider || '');
+            });
+
+            const out = $('#ftb-agent-mcp-tools');
+            function render(tools) {
+                shown = tools;
+                out.empty();
+                if (!tools.length) { out.text('The server offers no tools.'); return; }
+                const known = new Set(access.known || []);
+                const allow = new Set(access.allow || []);
+                const first = known.size === 0;
+                const table = $('<table style="width:100%; border-collapse:collapse;">').appendTo(out);
+                tools.forEach(function (t) {
+                    const checked = first ? t.readOnly === true : allow.has(t.name);
+                    const row = $('<tr style="border-bottom:1px solid var(--red-ui-secondary-border-color, #ddd);">').appendTo(table);
+                    $('<td style="width:20px; vertical-align:top;">').append(
+                        $('<input type="checkbox" class="ftb-agent-mcp-tool" style="width:auto; margin:2px 0 0 0;">')
+                            .attr('data-name', t.name).prop('checked', checked)).appendTo(row);
+                    const cell = $('<td style="padding:2px 0 4px 4px;">').appendTo(row);
+                    cell.append($('<code>').text(t.name));
+                    if (t.readOnly === true) cell.append(badge('read', '#3a7'));
+                    else if (t.readOnly === false) cell.append(badge('write', '#c63'));
+                    if (!first && !known.has(t.name)) cell.append(badge('new', '#36c'));
+                    if (t.description) cell.append($('<div style="opacity:0.75;">').text(String(t.description).slice(0, 160)));
+                });
+                $('#ftb-agent-mcp-select').show();
+            }
+
+            $('#ftb-agent-mcp-fetch').on('click', function () {
+                const remote = $('#node-input-connection').val() === 'remote';
+                const provider = providerSelect.val();
+                if (!remote && !provider) { out.text('Choose an MCP server first.'); return; }
+                out.text('Asking…');
+                const url = remote ? 'ftb-agent-mcp/' + node.id + '/tools' : 'ftb-agents/providers/' + provider + '/tools';
+                $.getJSON(url).done(function (data) {
+                    render(data.tools || []);
+                    if (data.auth) {
+                        const min = data.auth.expiresAt ? Math.round((data.auth.expiresAt - Date.now()) / 60000) : null;
+                        $('<div style="margin-bottom:6px; opacity:0.8;">').text('Token for ' + (data.auth.sub || '?')
+                            + (data.auth.scope ? ' · ' + data.auth.scope : '') + (min !== null ? ' · ' + min + ' min left' : ''))
+                            .prependTo('#ftb-agent-mcp-tools');
+                    }
+                }).fail(function (xhr) {
+                    out.text((xhr.responseJSON && xhr.responseJSON.error) || ('HTTP ' + xhr.status));
+                });
+            });
+            $('#ftb-agent-mcp-read').on('click', function (e) {
+                e.preventDefault();
+                $('.ftb-agent-mcp-tool').each(function () {
+                    const t = (shown || []).find(x => x.name === $(this).attr('data-name'));
+                    $(this).prop('checked', !!(t && t.readOnly === true));
+                });
+            });
+            $('#ftb-agent-mcp-allnone').on('click', function (e) {
+                e.preventDefault();
+                const boxes = $('.ftb-agent-mcp-tool');
+                boxes.prop('checked', boxes.filter(':checked').length !== boxes.length);
+            });
+            // A list fetched for another server would approve the wrong names.
+            providerSelect.on('change', () => { if (shown) { shown = null; out.text('Fetch the tools of this server.'); $('#ftb-agent-mcp-select').hide(); } });
+        },
+        oneditsave: function () {
+            const prev = this.access || { mode: 'approved', allow: [], known: [] };
+            const mode = $('#ftb-agent-mcp-mode').val();
+            const boxes = $('.ftb-agent-mcp-tool');
+            if (boxes.length) {
+                const allow = [];
+                const known = [];
+                boxes.each(function () {
+                    known.push($(this).attr('data-name'));
+                    if ($(this).prop('checked')) allow.push($(this).attr('data-name'));
+                });
+                this.access = { mode, allow, known };
+            } else {
+                this.access = { mode, allow: prev.allow || [], known: prev.known || [] };
+            }
+        }
+    });
+})();
+</script>
