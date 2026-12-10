@@ -57,6 +57,13 @@
         </select>
     </div>
     <div class="form-row ftb-agent-memory">
+        <label for="node-input-memoryScope">&nbsp;&nbsp;Scope</label>
+        <select id="node-input-memoryScope" style="width:70%">
+            <option value="agent">this agent</option>
+            <option value="shared">shared conversation (with dispatchers and other agents)</option>
+        </select>
+    </div>
+    <div class="form-row ftb-agent-memory">
         <label for="node-input-maxTurns">&nbsp;&nbsp;Turns kept</label>
         <input type="text" id="node-input-maxTurns" style="width:60px">
         <label for="node-input-ttlHours" style="width:auto; margin-left:12px;">Forget after (h)</label>
@@ -183,8 +190,9 @@
     <dl class="message-properties">
         <dt>Max steps</dt><dd>Rounds of tool calls (default 10). At the limit the model answers once
         more with tools switched off, from what it found.</dd>
-        <dt>Cap results</dt><dd>A tool result longer than this is cut, with a note asking the model to
-        narrow the call (default 40 000; 0 is no cap).</dd>
+        <dt>Cap results</dt><dd>For all the results of one round of tool calls together (default 40 000;
+        0 is no cap). Short results stay whole, and the long ones share what is left; a cut result ends
+        with a note asking the model to narrow the call.</dd>
         <dt>Timeout</dt><dd>For the whole run, default 120 s. An MCP In in front needs a timeout at least
         as long.</dd>
     </dl>
@@ -197,6 +205,21 @@
     restart. <em>Questions and
     answers</em> keeps the conversation and not the tool results, which keeps the prompt small;
     <em>full</em> keeps everything.</p>
+    <p><strong>Scope: shared conversation</strong> keeps the session in global context instead, under
+    <code>ftb-agents:conversation:&lt;sub&gt;:&lt;session&gt;</code>, where every agent and Dispatcher
+    with the same choice reads and writes it. Use it for the agents behind a Dispatcher: whoever
+    answers a turn writes it, so a follow-up question reaches the dispatcher with the specialist's
+    answer in the history. Shared memory keeps questions and answers only; <em>full</em> falls back
+    to that. The agents must read the same <strong>Session</strong> property.</p>
+
+    <h3>Behind a Dispatcher</h3>
+    <p>A message from a Dispatcher carries <code>msg.dispatch</code>. A handoff is answered like any
+    question. A delegated task (<code>msg.parts</code> set) runs without history and writes nothing;
+    the answer goes on with <code>msg.parts</code>, so a Join in automatic mode collects the answers.
+    Wired after that Join, an agent gets the question and each specialist's answer under its name,
+    and writes the turn as the question that was asked: that agent sums the answers up. Leave
+    <strong>On error</strong> at <em>answer on output 1</em> for agents behind a Join — a failed
+    agent must still answer, or the Join waits for it.</p>
 </script>
 
 <script type="text/javascript">
@@ -243,9 +266,10 @@
             maxTurns:     { value: '20', validate: v => v === '' || /^\d+$/.test(v) },
             ttlHours:     { value: '168', validate: v => v === '' || /^\d+$/.test(v) },
             memoryStore:  { value: '' },
-            maxSteps:     { value: '10', validate: v => v === '' || /^\d+$/.test(v) },
-            timeout:      { value: '120', validate: v => v === '' || /^\d+$/.test(v) },
-            capChars:     { value: '40000', validate: v => v === '' || /^\d+$/.test(v) },
+            memoryScope:  { value: 'agent' },
+            maxSteps:     { value: '10', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            timeout:      { value: '120', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            capChars:     { value: '40000', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             prefixTime:   { value: true },
             toolSearch:   { value: 'auto' },
             toolSearchChars: { value: '12000', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },

@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert');
-const { sanitizeName, compileFilter, resultToText, capText, toModelContent, buildToolset } = require('../lib/tools');
+const { sanitizeName, compileFilter, resultToText, capText, roundCaps, toModelContent, buildToolset } = require('../lib/tools');
 
 const source = (label, tools, filter, calls) => ({
     label, filter,
@@ -40,6 +40,13 @@ describe('lib/tools', function () {
         assert.ok(text.startsWith('x'.repeat(10) + '\n[Truncated'));
         assert.match(text, /was 100 characters/);
         assert.strictEqual(capText('short', 0).truncated, false);
+    });
+
+    it('shares a round\'s cap so that short results stay whole', function () {
+        assert.deepStrictEqual(roundCaps([10, 500, 500], 110), [0, 50, 50]);
+        assert.deepStrictEqual(roundCaps([10, 20], 100), [0, 0]);
+        assert.deepStrictEqual(roundCaps([300, 100], 0), [0, 0]);
+        assert.deepStrictEqual(roundCaps([24000, 24000, 24000, 6000], 40000), [11333, 11333, 11334, 0]);
     });
 
     it('puts a source\'s prefix before its tool names and calls the server with the tool\'s own name', async function () {

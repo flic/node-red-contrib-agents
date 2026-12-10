@@ -5,9 +5,14 @@
 //
 // Tools and skills come from the nodes wired to the agent's third output (MCP Client and Skill,
 // lib/wiring.js), looked up on every run, so a tool node redeployed on its own is picked up
-// without restarting the agent. Another agent exposed through MCP In on a local MCP server is a tool like any other —
-// that is how a coordinator hands over to a specialist, which runs with its own model,
-// instructions and tools whoever calls it.
+// without restarting the agent.
+//
+// Behind a dispatcher (nodes/agent-dispatcher.js) the message carries msg.dispatch: a handoff is
+// answered as any question; a delegated task (msg.parts set) is run without history and writes
+// nothing; and after a Join, a payload of { route: answer } with msg.dispatch.question is summed up
+// and written as the question's turn. With memory "shared" every agent and dispatcher in a
+// conversation reads and writes the same session. (Another agent reached through MCP In on a local
+// MCP server is still a tool like any other.)
 
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { runAgent, SEARCH_TOOL, toolSearchPrompt } = require('../lib/agent-loop');
@@ -16,6 +21,8 @@ const { wiredNodes } = require('../lib/wiring');
 const { collectSkills, skillsPrompt, skillSource } = require('../lib/skills');
 const { createSessionStore } = require('../lib/memory');
 const { buildSystemPrompt } = require('../lib/template');
+const { contextStore, SHARED_PREFIX } = require('../lib/context-store');
+const { joinedInput } = require('../lib/dispatch');
 
 // Which agents a run is nested in. An agent that is reached again through a local tool would
 // otherwise call itself until something times out.
@@ -33,20 +40,17 @@ function inputText(value) {
     return JSON.stringify(value);
 }
 
-module.exports = function (RED) {
-    function contextStore(node, storeName) {
-        const ctx = node.context();
-        const store = storeName || undefined;
-        return {
-            get: key => new Promise((resolve, reject) =>
-                ctx.get(key, store, (err, v) => err ? reject(err) : resolve(v))),
-            set: (key, value) => new Promise((resolve, reject) =>
-                ctx.set(key, value, store, err => err ? reject(err) : resolve())),
-            keys: () => new Promise((resolve, reject) =>
-                ctx.keys(store, (err, k) => err ? reject(err) : resolve(k || [])))
-        };
-    }
+// What a dispatcher's message asks of this agent.
+function dispatchRole(msg) {
+    const d = msg.dispatch;
+    if (!d || typeof d !== 'object') return null;
+    if (d.mode === 'delegate' && msg.parts) return 'task';
+    if (d.mode === 'delegate' && typeof d.question === 'string' && msg.payload
+        && typeof msg.payload === 'object' && !Array.isArray(msg.payload)) return 'summary';
+    return d.mode === 'handoff' ? 'handoff' : null;
+}
 
+module.exports = function (RED) {
     function Agent(config) {
         RED.nodes.createNode(this, config);
         const node = this;
@@ -56,13 +60,21 @@ module.exports = function (RED) {
         const maxSteps  = Number(config.maxSteps) || 10;
         const capChars  = config.capChars === '' || config.capChars === undefined ? 40000 : Number(config.capChars);
         const timeoutMs = (Number(config.timeout) || 120) * 1000;
-        const memoryMode = config.memory || 'answers';
+        const shared = config.memoryScope === 'shared';
+        let memoryMode = config.memory || 'answers';
+        if (shared && memoryMode === 'full') {
+            // Another agent's tool calls do not belong in this one's history.
+            node.warn('Memory "full" cannot be shared between agents; this agent keeps questions and answers.');
+            memoryMode = 'answers';
+        }
         const toolSearchMode = ['off', 'on'].includes(config.toolSearch) ? config.toolSearch : 'auto';
         const toolSearchChars = config.toolSearchChars === '' || config.toolSearchChars === undefined
             ? 12000 : Number(config.toolSearchChars);
         const toolSearchNames = config.toolSearchNames === true;
-        const sessions = memoryMode === 'off' ? null : createSessionStore(contextStore(node, config.memoryStore), {
+        const sessions = memoryMode === 'off' ? null : createSessionStore(
+            contextStore(shared ? node.context().global : node.context(), config.memoryStore), {
             mode: memoryMode,
+            ...(shared ? { prefix: SHARED_PREFIX } : {}),
             maxTurns: config.maxTurns === '' || config.maxTurns === undefined ? 20 : Number(config.maxTurns),
             ttlMs: (config.ttlHours === '' || config.ttlHours === undefined ? 168 : Number(config.ttlHours)) * 3600 * 1000
         });
@@ -101,7 +113,10 @@ module.exports = function (RED) {
             const correlationId = msg.correlationId || msg._msgid;
             msg.correlationId = correlationId;
 
-            const outer = chain.getStore() || [];
+            // Calls nested in-process (chain) and messages routed by dispatchers (msg.dispatch.chain).
+            const outer = (chain.getStore() || []).concat(
+                msg.dispatch && Array.isArray(msg.dispatch.chain) ? msg.dispatch.chain : []);
+            const role = dispatchRole(msg);
             if (outer.includes(node.id) || outer.length >= MAX_DEPTH) {
                 msg.payload = outer.includes(node.id)
                     ? 'Refused: agent "' + name + '" is already part of this call chain and would call itself.'
@@ -119,7 +134,9 @@ module.exports = function (RED) {
             let sessionId;
             try {
                 if (!model) throw new Error('No model configured');
-                const input = inputText(RED.util.evaluateNodeProperty(config.input || 'payload', config.inputType || 'msg', node, msg));
+                // A summary's turn is the question that was asked, not the specialists' answers.
+                const input = role === 'summary' ? joinedInput(msg.dispatch.question, msg.payload)
+                    : inputText(RED.util.evaluateNodeProperty(config.input || 'payload', config.inputType || 'msg', node, msg));
                 if (!input.trim()) throw new Error('The input is empty');
                 const rawSession = config.sessionType === 'none' ? undefined
                     : RED.util.evaluateNodeProperty(config.session || 'sessionId', config.sessionType || 'msg', node, msg);
@@ -127,7 +144,12 @@ module.exports = function (RED) {
                 // that someone's own, empty history rather than the other person's.
                 sessionId = rawSession === undefined || rawSession === null || rawSession === ''
                     ? undefined : String(rawSession);
-                const memoryKey = sessionId ? ((claims && claims.sub) || 'anonymous') + ':' + sessionId : undefined;
+                // Behind a dispatcher the payload may be a task or a Join's answers: its session goes along.
+                if (!sessionId && msg.dispatch && typeof msg.dispatch.session === 'string' && msg.dispatch.session) {
+                    sessionId = msg.dispatch.session;
+                }
+                // A delegated task stands on its own: no history, and nothing written.
+                const memoryKey = sessionId && role !== 'task' ? ((claims && claims.sub) || 'anonymous') + ':' + sessionId : undefined;
 
                 const state = sessions && memoryKey ? await sessions.loadState(memoryKey) : { messages: [], tools: [] };
                 const history = state.messages;
@@ -173,7 +195,12 @@ module.exports = function (RED) {
                     }
                 }));
 
-                if (sessions && memoryKey) await sessions.append(memoryKey, history, result.newMessages, result.loadedTools);
+                if (sessions && memoryKey) {
+                    const turn = role === 'summary' && result.newMessages[0] && result.newMessages[0].role === 'user'
+                        ? [{ role: 'user', content: msg.dispatch.question }].concat(result.newMessages.slice(1))
+                        : result.newMessages;
+                    await sessions.append(memoryKey, history, turn, result.loadedTools);
+                }
 
                 msg.payload = result.text;
                 msg.agent = {
@@ -181,6 +208,7 @@ module.exports = function (RED) {
                     modelCalls: result.modelCalls, toolCalls: result.toolCalls, usage: result.usage,
                     stepLimitReached: result.stepLimitReached, warnings: toolset.warnings,
                     toolSearch: { active: searchActive, offered: toolset.definitions.length, loaded: result.loadedTools },
+                    ...(role ? { dispatch: role } : {}),
                     durationMs: Date.now() - started
                 };
                 send([msg, null, null]);
@@ -220,3 +248,4 @@ module.exports = function (RED) {
 
 module.exports.inputText = inputText;
 module.exports.chain = chain;
+module.exports.dispatchRole = dispatchRole;

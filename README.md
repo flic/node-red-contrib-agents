@@ -45,6 +45,8 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
 - **Skill** (`ftb-agent-skill`): a name, when to use it, and instructions in markdown, for the
   agents wired to its input. The model sees the name and *Use when*, and loads the instructions with
   the tool `load_skill` when a task matches.
+- **Dispatcher** (`ftb-agent-dispatcher`): a switch whose choice a model makes — one output per
+  route, wired to the agent that handles it, and output 1 for the dispatcher's own answer (below).
 - **LLM-Agent** (`ftb-agent`): instructions, limits and memory.
   - Output 1 is the answer, with the incoming message passed through.
   - Output 2 sends one progress message per tool call, without arguments.
@@ -92,9 +94,11 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
     timeout.
   - The alternative raises the error to a Catch node.
 
-**Large results are capped.** A tool result longer than **Cap results** (40 000 characters by
-default) is cut, with a note asking the model to narrow the call. An unfiltered container list was
-over 200 000 tokens when we measured it.
+**Large results are capped.** **Cap results** (40 000 characters by default) holds for all the
+results of one round of tool calls together. Short results stay whole, and the long ones share what
+is left; a cut result ends with a note asking the model to narrow the call. An unfiltered container
+list was over 200 000 tokens when we measured it. A round on haven with twenty parallel calls gave
+84 700 characters, though no single result reached 25 000.
 
 **Instructions are a template.**
 - The node fills the placeholders at the start of each run. This is not Node-RED's Mustache, and
@@ -219,6 +223,43 @@ behind MCP In with *Expose claims* sees who asked.
   `contextStorage` in settings.js), under `session:<sub>:<session>`. It shows in the editor's
   Context sidebar like any node context. Use a persistent store (`localfilesystem`) if memory
   should survive a restart.
+
+### Dispatcher: handoff and tasks
+
+A Dispatcher routes the message on, the Node-RED way: every route is an output, wired to an
+LLM-Agent, and the agent's answer goes on in the flow — to MCP Out, for example. A name and a
+description per route; the model chooses by the description, and a route without one is not
+offered (in a LibreChat lab, a target known only by name was routed wrongly).
+
+```
+                       ┌─ 1 own answer ───────────────────────────────▶ MCP Out
+MCP In ─▶ [Dispatcher] ┼─ 2 Docker ───▶ [Docker]   ─┬──────────────────▶ MCP Out
+                       └─ 3 Node-RED ─▶ [Node-RED] ─┤   handoff
+                                                     └─▶ [join] ─▶ [sum up] ─▶ MCP Out
+```
+
+- **Handoff** (*one specialist*): the same message leaves on one route's output, the question
+  untouched. The specialist answers it. Fastest and cheapest — about 7 s and 0.01 USD in the lab.
+- **Tasks** (*several specialists*): one copy per specialist, each with its own task and with
+  `msg.parts` as a split node sets them (at most 10). A **Join** in automatic mode collects the
+  answers into `{ route: answer }`, and an LLM-Agent after it gets the question and each answer
+  under its route's name, and sums them up. For questions that span several areas (about 15 s).
+  A delegated task runs without history and writes no memory.
+- **The model chooses** (default): a handoff for one area, tasks for several. A single task
+  becomes a handoff, so that the specialist gets the question and the conversation and the answer
+  skips the Join and the summing up (`msg.dispatch.agent.fromTask`). In *several specialists* a
+  single task stays a task, because that flow may have no path for a handoff answer.
+- Without either, the dispatcher answers itself on output 1.
+- `msg.dispatch` carries `{ from, route, mode, question?, chain, session, agent }`; an agent whose
+  Session property finds nothing (the payload is now a task, or a Join's answers) uses `session`. A message that comes
+  back to a dispatcher or agent already in `chain` is refused.
+- **Memory: shared conversation.** The agents behind a dispatcher should use memory scope *shared
+  conversation* (global context, `ftb-agents:conversation:<sub>:<session>`), and read the same
+  Session property. Whoever answers writes the turn — the dispatcher, the specialist after a
+  handoff, or the summing-up agent — so a follow-up reaches the dispatcher with the last answer in
+  its history, and is routed afresh. Shared memory keeps questions and answers only.
+- Agents behind a Join should answer errors on output 1 (the default): one that raises to Catch
+  instead leaves the Join waiting.
 
 ## Not included (yet)
 

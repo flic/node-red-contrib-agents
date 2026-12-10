@@ -80,6 +80,20 @@ describe('lib/agent-loop', function () {
         assert.strictEqual(r.toolCalls[0].truncated, true);
     });
 
+    it('shares the cap among the results of one round, keeping short ones whole', async function () {
+        const chat = scripted([
+            { role: 'assistant', tool_calls: [toolCall('1', 'get', { n: 10 }), toolCall('2', 'get', { n: 500 }), toolCall('3', 'get', { n: 500 })] },
+            { role: 'assistant', content: 'ok' }
+        ]);
+        const r = await runAgent({ chat, input: 'q', capChars: 110,
+            toolset: toolset(async (name, args) => ({ content: [{ type: 'text', text: 'x'.repeat(args.n) }] })) });
+        const tools = chat.seen[1].messages.filter(m => m.role === 'tool');
+        assert.strictEqual(tools[0].content, 'x'.repeat(10));
+        assert.ok(tools[1].content.startsWith('x'.repeat(50) + '\n[Truncated'));
+        assert.match(tools[2].content, /limit is 50 \(110 for all 3 results of this round together\)/);
+        assert.deepStrictEqual(r.toolCalls.map(t => t.truncated), [false, true, true]);
+    });
+
     it('answers with tools switched off when the step limit is reached', async function () {
         const loop = { role: 'assistant', tool_calls: [toolCall('1', 'get', {})] };
         const chat = scripted([loop, loop, { role: 'assistant', content: 'best effort' }]);

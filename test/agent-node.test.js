@@ -20,6 +20,12 @@ function getPath(obj, p) {
 function makeRED(nodes, configs) {
     const types = {};
     const contexts = new Map();
+    const ctxOf = data => ({
+        get: (k, store, cb) => setImmediate(() => cb(null, data.get(k))),
+        set: (k, v, store, cb) => { if (v === undefined) data.delete(k); else data.set(k, v); setImmediate(() => cb(null)); },
+        keys: (store, cb) => setImmediate(() => cb(null, [...data.keys()]))
+    });
+    const globalData = new Map();
     return {
         types,
         events: new EventEmitter(),
@@ -33,12 +39,7 @@ function makeRED(nodes, configs) {
                 node.error = () => {}; node.log = () => {}; node.debug = () => {};
                 node.context = () => {
                     if (!contexts.has(node.id)) contexts.set(node.id, new Map());
-                    const data = contexts.get(node.id);
-                    return {
-                        get: (k, store, cb) => setImmediate(() => cb(null, data.get(k))),
-                        set: (k, v, store, cb) => { if (v === undefined) data.delete(k); else data.set(k, v); setImmediate(() => cb(null)); },
-                        keys: (store, cb) => setImmediate(() => cb(null, [...data.keys()]))
-                    };
+                    return Object.assign(ctxOf(contexts.get(node.id)), { global: ctxOf(globalData) });
                 };
             },
             registerType: (name, fn) => { types[name] = fn; },
@@ -50,9 +51,11 @@ function makeRED(nodes, configs) {
                 if (type === 'msg') return getPath(msg, value);
                 if (type === 'str') return value;
                 return undefined;
-            }
+            },
+            cloneMessage: m => JSON.parse(JSON.stringify(m))
         },
-        contexts
+        contexts,
+        globalData
     };
 }
 
@@ -376,5 +379,149 @@ describe('ftb-agent-mcp node', function () {
             globalThis.fetch = orig;
             delete process.env.FTB_TEST_KEY;
         }
+    });
+});
+
+const DISPATCHER = path.join(__dirname, '..', 'nodes', 'agent-dispatcher.js');
+
+function createDispatcher(RED, config) {
+    delete require.cache[require.resolve(DISPATCHER)];
+    require(DISPATCHER)(RED);
+    const node = new EventEmitter();
+    RED.types['ftb-agent-dispatcher'].call(node, Object.assign({ id: 'disp1', name: 'Bob', model: 'model1',
+        routes: [{ name: 'Docker', description: 'Containers and projects' },
+            { name: 'Node-RED', description: 'Flows on the three servers' },
+            { name: 'Docs', description: '' }] }, config));
+    return node;
+}
+
+// What the dispatcher sends, by output.
+function route(node, msg) {
+    return new Promise((resolve, reject) => {
+        node.emit('input', msg, out => resolve(out), err => { if (err) reject(err); });
+    });
+}
+
+const transfer = name => ({ role: 'assistant', content: null,
+    tool_calls: [{ id: 'c1', type: 'function', function: { name, arguments: '{}' } }] });
+const delegate = tasks => ({ role: 'assistant', content: null, tool_calls: tasks.map((t, i) =>
+    ({ id: 'd' + i, type: 'function', function: { name: 'delegate', arguments: JSON.stringify(t) } })) });
+
+describe('ftb-agent-dispatcher node', function () {
+    it('offers only routes with a description, and answers itself on output 1 into the shared conversation', async function () {
+        const m = model([{ role: 'assistant', content: 'Two plus two is four.' }]);
+        const RED = red({ model1: m }, []);
+        const node = createDispatcher(RED, {});
+        assert.match(node._warnings[0], /Route 3 "Docs" has no description/);
+        assert.deepStrictEqual(node._status, { fill: 'yellow', shape: 'ring', text: '2 routes, 1 without description' });
+        const out = await route(node, { payload: 'what is 2+2?', sessionId: 's1', jwtClaims: { sub: 'u' } });
+        assert.strictEqual(out.length, 4);
+        assert.strictEqual(out[0].payload, 'Two plus two is four.');
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['transfer_to_docker', 'transfer_to_node-red', 'delegate']);
+        assert.deepStrictEqual(m.seen[0].tools[2].function.parameters.properties.route.enum, ['Docker', 'Node-RED']);
+        const saved = RED.globalData.get('ftb-agents:conversation:u:s1');
+        assert.deepStrictEqual(saved.messages.map(x => x.content), ['what is 2+2?', 'Two plus two is four.']);
+    });
+
+    it('hands the same message over on one route\'s output, the first transfer only, and writes nothing', async function () {
+        const m = model([{ role: 'assistant', content: null, tool_calls: [
+            transfer('transfer_to_node-red').tool_calls[0],
+            Object.assign({}, transfer('transfer_to_docker').tool_calls[0], { id: 'c2' })] }]);
+        const RED = red({ model1: m }, []);
+        const node = createDispatcher(RED, { mode: 'one' });
+        const msg = { payload: 'which flows run on haven?', sessionId: 's1', _mcpCallId: 'call-7' };
+        const out = await route(node, msg);
+        assert.deepStrictEqual(out.map(o => !!o), [false, false, true, false]);
+        assert.strictEqual(out[2], msg);
+        assert.strictEqual(out[2].payload, 'which flows run on haven?');
+        assert.strictEqual(out[2]._mcpCallId, 'call-7');
+        assert.deepStrictEqual([out[2].dispatch.from, out[2].dispatch.route, out[2].dispatch.mode, out[2].dispatch.chain],
+            ['Bob', 'Node-RED', 'handoff', ['disp1']]);
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['transfer_to_docker', 'transfer_to_node-red']);
+        assert.strictEqual(RED.globalData.size, 0);
+    });
+
+    it('sends one copy per task with msg.parts for a Join, at most ten', async function () {
+        const m = model([delegate([{ route: 'Docker', task: 'Any unhealthy containers?' },
+            { route: 'Node-RED', task: 'Any flows with errors?' }, { route: 'Docker', task: 'And on docker02?' }])]);
+        const RED = red({ model1: m }, []);
+        const node = createDispatcher(RED, { mode: 'many' });
+        const out = await route(node, { payload: 'is anything wrong?', sessionId: 's1' });
+        assert.strictEqual(out[0], null);
+        const [docker, nodered] = [out[1], out[2]];
+        assert.strictEqual(docker.payload, 'Any unhealthy containers?\n\nAnd on docker02?');
+        assert.strictEqual(nodered.payload, 'Any flows with errors?');
+        assert.deepStrictEqual([docker.parts.index, docker.parts.count, docker.parts.type, docker.parts.key], [0, 2, 'object', 'Docker']);
+        assert.strictEqual(docker.parts.id, nodered.parts.id);
+        assert.strictEqual(nodered.parts.key, 'Node-RED');
+        assert.deepStrictEqual([nodered.dispatch.mode, nodered.dispatch.question, nodered.dispatch.session], ['delegate', 'is anything wrong?', 's1']);
+        assert.notStrictEqual(docker, nodered);
+
+        const many = Array.from({ length: 11 }, (_, i) => ({ route: 'Docker', task: 't' + i }));
+        const routes = Array.from({ length: 11 }, (_, i) => ({ name: 'R' + i, description: 'd' + i }));
+        const m2 = model([delegate(many.map((t, i) => ({ route: 'R' + i, task: t.task })))]);
+        const RED2 = red({ model1: m2 }, []);
+        const over = await route(createDispatcher(RED2, { mode: 'many', routes }), { payload: 'q' });
+        assert.match(over[0].payload, /at most 10 are sent/);
+        assert.ok(over.slice(1).every(o => o === null));
+    });
+
+    it('refuses a message that has already passed it', async function () {
+        const RED = red({ model1: model([]) }, []);
+        const out = await route(createDispatcher(RED, {}), { payload: 'q', dispatch: { chain: ['disp1'] } });
+        assert.match(out[0].payload, /already part of this call chain/);
+    });
+});
+
+describe('ftb-agent behind a dispatcher', function () {
+    it('answers a handoff into the shared conversation, which the dispatcher reads at the next question', async function () {
+        const specialist = model([{ role: 'assistant', content: 'Nine flows.' }]);
+        const dm = model([transfer('transfer_to_node-red'), { role: 'assistant', content: 'You asked about flows.' }]);
+        const RED = red({ model1: dm, model2: specialist }, []);
+        const disp = createDispatcher(RED, {});
+        const agent = createAgent(RED, { id: 'nr', model: 'model2', memoryScope: 'shared', prefixTime: false, instructions: 'x' });
+        const out = await route(disp, { payload: 'which flows?', sessionId: 's1', jwtClaims: { sub: 'u' } });
+        const { msg } = await run(agent, out[2]);
+        assert.strictEqual(msg.payload, 'Nine flows.');
+        assert.strictEqual(msg.agent.dispatch, 'handoff');
+        await route(disp, { payload: 'what did I ask?', sessionId: 's1', jwtClaims: { sub: 'u' } });
+        assert.deepStrictEqual(dm.seen[1].messages.slice(1).map(x => x.content), ['which flows?', 'Nine flows.', 'what did I ask?']);
+    });
+
+    it('runs a delegated task without history and writes nothing; the summing-up agent writes the question\'s turn', async function () {
+        const worker = model([{ role: 'assistant', content: 'Two unhealthy.' }]);
+        const summer = model([{ role: 'assistant', content: 'Docker has two unhealthy containers; the flows are fine.' }]);
+        const RED = red({ model1: worker, model2: summer }, []);
+        RED.globalData.set('ftb-agents:conversation:u:s1', { updated: Date.now(),
+            messages: [{ role: 'user', content: 'earlier' }, { role: 'assistant', content: 'before' }] });
+        const agent = createAgent(RED, { id: 'docker', memoryScope: 'shared', prefixTime: false, instructions: 'x' });
+        const task = { payload: 'Any unhealthy containers?', sessionId: 's1', jwtClaims: { sub: 'u' },
+            parts: { id: 'p', index: 0, count: 2, type: 'object', key: 'Docker' },
+            dispatch: { from: 'Bob', route: 'Docker', mode: 'delegate', question: 'is anything wrong?', chain: ['disp1'] } };
+        const { msg } = await run(agent, task);
+        assert.strictEqual(msg.payload, 'Two unhealthy.');
+        assert.deepStrictEqual(msg.parts.key, 'Docker');
+        assert.deepStrictEqual(worker.seen[0].messages.map(x => x.role), ['system', 'user']);
+        assert.strictEqual(RED.globalData.get('ftb-agents:conversation:u:s1').messages.length, 2);
+
+        // After a Join: { route: answer }, msg.parts gone.
+        const sum = createAgent(RED, { id: 'sum', model: 'model2', memoryScope: 'shared', prefixTime: false, instructions: 'Sum up.' });
+        // The session comes from msg.dispatch: the agent's Session property reads nothing here.
+        const joined = { payload: { Docker: 'Two unhealthy.', 'Node-RED': 'All flows fine.' }, jwtClaims: { sub: 'u' },
+            dispatch: { from: 'Bob', mode: 'delegate', question: 'is anything wrong?', chain: ['disp1'], session: 's1' } };
+        const r = await run(sum, joined);
+        assert.strictEqual(r.msg.agent.dispatch, 'summary');
+        const asked = summer.seen[0].messages[summer.seen[0].messages.length - 1].content;
+        assert.match(asked, /^The question: is anything wrong\?\n\nThe specialists answered:\n\n## Docker\nTwo unhealthy\.\n\n## Node-RED\nAll flows fine\.$/);
+        assert.deepStrictEqual(RED.globalData.get('ftb-agents:conversation:u:s1').messages.map(x => x.content),
+            ['earlier', 'before', 'is anything wrong?', 'Docker has two unhealthy containers; the flows are fine.']);
+    });
+
+    it('refuses a message whose dispatch chain already holds it, and shares questions and answers only', async function () {
+        const RED = red({ model1: model([]) }, []);
+        const agent = createAgent(RED, { id: 'a1', memoryScope: 'shared', memory: 'full' });
+        assert.match(agent._warnings[0], /cannot be shared/);
+        const { msg } = await run(agent, { payload: 'q', dispatch: { mode: 'handoff', chain: ['a1'] } });
+        assert.match(msg.payload, /already part of this call chain/);
     });
 });

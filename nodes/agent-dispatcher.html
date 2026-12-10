@@ -1,0 +1,221 @@
+<script type="text/html" data-template-name="ftb-agent-dispatcher">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="dispatcher">
+    </div>
+    <div class="form-row">
+        <label for="node-input-model"><i class="fa fa-cube"></i> Model</label>
+        <input type="text" id="node-input-model">
+    </div>
+    <div class="form-row">
+        <label for="node-input-mode"><i class="fa fa-random"></i> Send to</label>
+        <select id="node-input-mode" style="width:70%">
+            <option value="auto">the model chooses: one specialist, or several</option>
+            <option value="one">one specialist (handoff)</option>
+            <option value="many">several specialists (tasks, then Join)</option>
+        </select>
+    </div>
+    <div class="form-row" style="margin-bottom:4px;">
+        <label><i class="fa fa-list"></i> Routes</label>
+        <span style="font-size:12px; color:#888;">one output each, after output 1 (the dispatcher's own answer)</span>
+    </div>
+    <div class="form-row node-input-route-container-row">
+        <ol id="node-input-route-container"></ol>
+    </div>
+    <input type="hidden" id="node-input-outputs">
+
+    <div class="form-row" style="margin-bottom:4px;">
+        <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
+        <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top; margin-left:24px;">
+        <label for="node-input-prefixTime" style="width:auto;">Prefix the current time</label>
+    </div>
+    <div class="form-row">
+        <textarea id="node-input-instructions" rows="6" style="width:100%; font-family:monospace; font-size:12px; resize:vertical;"></textarea>
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-input"><i class="fa fa-sign-in"></i> Input</label>
+        <input type="text" id="node-input-input" style="width:70%">
+        <input type="hidden" id="node-input-inputType">
+    </div>
+    <div class="form-row">
+        <label for="node-input-session"><i class="fa fa-comments-o"></i> Session</label>
+        <input type="text" id="node-input-session" style="width:70%">
+        <input type="hidden" id="node-input-sessionType">
+    </div>
+    <div class="form-row">
+        <label for="node-input-memory"><i class="fa fa-history"></i> Memory</label>
+        <select id="node-input-memory" style="width:70%">
+            <option value="shared">shared conversation</option>
+            <option value="off">off</option>
+        </select>
+    </div>
+    <div class="form-row ftb-dispatcher-memory">
+        <label for="node-input-memoryStore">&nbsp;&nbsp;Context store</label>
+        <select id="node-input-memoryStore" style="width:70%"></select>
+    </div>
+    <div class="form-row ftb-dispatcher-memory">
+        <label for="node-input-maxTurns">&nbsp;&nbsp;Turns read</label>
+        <input type="text" id="node-input-maxTurns" style="width:60px">
+        <label for="node-input-timeout" style="width:auto; margin-left:12px;">Timeout (s)</label>
+        <input type="text" id="node-input-timeout" style="width:60px">
+    </div>
+    <div class="form-row">
+        <label for="node-input-onError"><i class="fa fa-exclamation-triangle"></i> On error</label>
+        <select id="node-input-onError" style="width:70%">
+            <option value="output">answer with the reason on output 1</option>
+            <option value="catch">raise to a Catch node</option>
+        </select>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="ftb-agent-dispatcher">
+    <p>A switch whose choice a model makes. Output 1 is the dispatcher's own answer; every route has an
+    output of its own, wired to the LLM-Agent that handles it. The message goes on to that agent with
+    what it needs, and the agent's answer goes on in the flow — to MCP Out, for example.</p>
+
+    <h3>Send to</h3>
+    <dl class="message-properties">
+        <dt>one specialist (handoff)</dt>
+        <dd>The same message leaves on one route's output, with the question untouched in
+        <code>payload</code>. The specialist answers it; wire its answer output to where answers go.
+        Fastest and cheapest: in the LibreChat lab a handoff took about 7 s and 0.01 USD.</dd>
+        <dt>several specialists (tasks, then Join)</dt>
+        <dd>One copy per specialist, each with a task of its own in <code>payload</code> and
+        <code>msg.parts</code> as a split node sets them. Wire the specialists' answers to a
+        <strong>Join</strong> in automatic mode: it builds <code>{ "Docker": answer, … }</code>. Wire the
+        Join to an LLM-Agent that sums the answers up — it gets the question and each answer under its
+        route's name. For questions that span several areas (about 15 s in the lab). At most 10 tasks.</dd>
+        <dt>the model chooses</dt>
+        <dd>Both: a handoff for a question one specialist can answer, tasks for one that needs several.
+        A single task becomes a handoff: the specialist gets the question and the conversation, and the
+        answer skips the Join and the summing up (<code>msg.dispatch.agent.fromTask</code>).</dd>
+    </dl>
+    <p>Without either, the model answers itself on output 1: general questions, explanations.</p>
+
+    <h3>Routes</h3>
+    <p>A name and a description per route. The description is what the model chooses by — a route
+    without one is not offered, and the status says so: in the LibreChat lab a target known only by its
+    name was routed wrongly. Drag to reorder; the wires follow.</p>
+
+    <h3>The message</h3>
+    <dl class="message-properties">
+        <dt>dispatch <span class="property-type">object</span></dt>
+        <dd><code>{ from, route, mode, question?, chain, session, agent }</code>: who routed, where, the
+        question a task belongs to, the dispatchers passed (a route back to one of them is refused),
+        and the dispatcher's own figures. <code>session</code> is the session it read: an agent whose Session property finds nothing (its payload is now a task, or a Join's answers) uses it. <code>_mcpCallId</code>, <code>jwtClaims</code> and the
+        session go along unchanged.</dd>
+    </dl>
+
+    <h3>Memory</h3>
+    <p><strong>shared conversation</strong> reads the session that agents with memory scope
+    <em>shared conversation</em> write. Whoever answers writes the turn: the dispatcher when it answers
+    itself, the specialist after a handoff, the summing-up agent after a Join. A follow-up question
+    therefore sees the last answer, and is routed afresh. Give the agents the same
+    <strong>Session</strong> property.</p>
+</script>
+
+<script type="text/javascript">
+(function () {
+    RED.nodes.registerType('ftb-agent-dispatcher', {
+        category: 'AI agents',
+        color: '#b3b3ff',
+        paletteLabel: 'Dispatcher',
+        defaults: {
+            name:        { value: '' },
+            model:       { value: '', type: 'ftb-agent-model', required: true },
+            mode:        { value: 'auto' },
+            routes:      { value: [{ name: '', description: '' }] },
+            instructions:{ value: '' },
+            prefixTime:  { value: true },
+            input:       { value: 'payload' },
+            inputType:   { value: 'msg' },
+            session:     { value: 'sessionId' },
+            sessionType: { value: 'msg' },
+            memory:      { value: 'shared' },
+            memoryStore: { value: '' },
+            maxTurns:    { value: '20', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            timeout:     { value: '60', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            onError:     { value: 'output' },
+            outputs:     { value: 2 }
+        },
+        inputs: 1,
+        outputs: 2,
+        outputLabels: function (i) {
+            if (i === 0) return 'answer (the dispatcher\'s own)';
+            const r = (this.routes || [])[i - 1];
+            return r ? (r.name || 'route ' + i) + (r.description ? '' : ' (no description: not offered)') : '';
+        },
+        icon: 'font-awesome/fa-random',
+        label: function () { return this.name || 'Dispatcher'; },
+        oneditprepare: function () {
+            const node = this;
+            // Output 0 is the dispatcher's own answer and never moves; route i is output i + 1.
+            // The map tells the editor where each old output went, as the switch node does.
+            const outputMap = $('#node-input-outputs').val('{}');
+            const remap = () => {
+                const map = { 0: 0 };
+                $('#node-input-route-container').editableList('items').each(function (i) {
+                    const data = $(this).data('data');
+                    map[data.hasOwnProperty('i') ? data.i + 1 : data._i] = i + 1;
+                    $(this).find('.ftb-route-index').text(i + 2);
+                });
+                for (const k of Object.keys(removed)) map[k] = -1;
+                outputMap.val(JSON.stringify(map));
+            };
+            const removed = {};
+            let added = 0;
+            $('#node-input-route-container').css('min-height', '120px').editableList({
+                addItem: function (row, i, data) {
+                    if (!data.hasOwnProperty('i')) data._i = '_' + (added++);
+                    const r = data.r || {};
+                    const line = $('<div>', { style: 'display:flex; gap:6px; align-items:flex-start;' }).appendTo(row);
+                    $('<span>', { class: 'ftb-route-index', style: 'min-width:18px; padding-top:6px; color:#888;' }).appendTo(line);
+                    $('<input>', { type: 'text', class: 'ftb-route-name', placeholder: 'name', style: 'width:120px;' })
+                        .val(r.name || '').appendTo(line);
+                    $('<textarea>', { class: 'ftb-route-desc', rows: 2, placeholder: 'what this specialist handles (the model chooses by it)',
+                        style: 'flex:1; font-size:12px; resize:vertical;' }).val(r.description || '').appendTo(line);
+                    remap();
+                },
+                removeItem: function (data) {
+                    if (data.hasOwnProperty('i')) removed[data.i + 1] = true;
+                    remap();
+                },
+                sortItems: remap,
+                sortable: true,
+                removable: true
+            });
+            (node.routes || []).forEach((r, i) => $('#node-input-route-container').editableList('addItem', { r, i }));
+
+            $('#node-input-input').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str'],
+                typeField: '#node-input-inputType' });
+            $('#node-input-session').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str',
+                { value: 'none', label: 'none', hasValue: false }], typeField: '#node-input-sessionType' });
+
+            const toggleMemory = () => $('.ftb-dispatcher-memory').toggle($('#node-input-memory').val() !== 'off');
+            $('#node-input-memory').on('change', toggleMemory);
+            toggleMemory();
+            const stores = (RED.settings.context && RED.settings.context.stores) || ['default'];
+            const storeSelect = $('#node-input-memoryStore');
+            stores.forEach(st => $('<option>').val(st).text(st).appendTo(storeSelect));
+            storeSelect.val(stores.includes(node.memoryStore) ? node.memoryStore
+                : ((RED.settings.context && RED.settings.context.default) || stores[0]));
+        },
+        oneditsave: function () {
+            const node = this;
+            node.routes = [];
+            $('#node-input-route-container').editableList('items').each(function () {
+                node.routes.push({
+                    name: String($(this).find('.ftb-route-name').val() || '').trim(),
+                    description: String($(this).find('.ftb-route-desc').val() || '').trim()
+                });
+            });
+        },
+        oneditresize: function (size) {
+            let height = size.height;
+            $('#dialog-form>div:not(.node-input-route-container-row)').each(function () { height -= $(this).outerHeight(true); });
+            $('#node-input-route-container').editableList('height', Math.max(120, Math.min(height, 320)));
+        }
+    });
+})();
+</script>
