@@ -336,6 +336,28 @@ describe('ftb-agent node', function () {
 describe('ftb-agent-mcp node', function () {
     const flush = () => new Promise(r => setImmediate(r));
 
+    it('shares one flows:started listener among all MCP Clients, removed with the last', async function () {
+        const provider = { listTools: () => [{ name: 'get', readOnly: true }], callTool: async () => ({ ok: true, text: '' }) };
+        const nodes = { srv: provider };
+        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server', name: 'hemma' }]);
+        delete require.cache[require.resolve(AGENT_MCP)];
+        require(AGENT_MCP)(RED);
+        const clients = Array.from({ length: 12 }, (_, i) => {
+            const n = new EventEmitter();
+            RED.types['ftb-agent-mcp'].call(n, { id: 't' + i, connection: 'local', provider: 'srv',
+                access: { mode: 'approved', allow: ['get'], known: ['get'] } });
+            return n;
+        });
+        assert.strictEqual(RED.events.listenerCount('flows:started'), 1);
+        RED.events.emit('flows:started');
+        await flush();
+        assert.ok(clients.every(n => n._status && n._status.text === '1 of 1 tools'));
+        for (const n of clients.slice(1)) await new Promise(done => n.emit('close', done));
+        assert.strictEqual(RED.events.listenerCount('flows:started'), 1);
+        await new Promise(done => clients[0].emit('close', done));
+        assert.strictEqual(RED.events.listenerCount('flows:started'), 0);
+    });
+
     it('shows how many tools are offered and how many new ones wait, once the flows have started', async function () {
         const provider = { listTools: () => [{ name: 'get', readOnly: true }, { name: 'set' }, { name: 'added' }], callTool: async () => ({ ok: true, text: '' }) };
         const nodes = { srv: provider };

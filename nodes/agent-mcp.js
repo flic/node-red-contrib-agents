@@ -40,6 +40,22 @@ function providerLabel(cfg) {
 }
 
 module.exports = function (RED) {
+    // One flows:started listener for all MCP Client nodes, not one each: Node-RED warns
+    // (MaxListenersExceededWarning) from the eleventh listener on, and haven has more MCP Clients
+    // than that. Added with the first node that waits for it, removed with the last.
+    const startedHandlers = new Set();
+    const fireStarted = () => { for (const h of [...startedHandlers]) h(); };
+    const events = RED.events && typeof RED.events.on === 'function' ? RED.events : null;
+    function onFlowsStarted(handler) {
+        if (!events) return;
+        if (!startedHandlers.size) events.on('flows:started', fireStarted);
+        startedHandlers.add(handler);
+    }
+    function offFlowsStarted(handler) {
+        if (!events || !startedHandlers.delete(handler) || startedHandlers.size) return;
+        if (typeof events.removeListener === 'function') events.removeListener('flows:started', fireStarted);
+    }
+
     function configOf(id) {
         let found = null;
         RED.nodes.eachNode(c => { if (c.id === id) found = c; });
@@ -131,12 +147,12 @@ module.exports = function (RED) {
             }
         };
         const onStarted = () => { refreshStatus(); };
-        if (RED.events && typeof RED.events.on === 'function') RED.events.on('flows:started', onStarted);
+        onFlowsStarted(onStarted);
 
         node.on('input', (msg, send, done) => done());
 
         node.on('close', function (done) {
-            if (RED.events && typeof RED.events.removeListener === 'function') RED.events.removeListener('flows:started', onStarted);
+            offFlowsStarted(onStarted);
             if (!client) return done();
             client.close().then(() => done(), () => done());
         });
