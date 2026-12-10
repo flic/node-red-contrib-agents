@@ -525,3 +525,156 @@ describe('ftb-agent behind a dispatcher', function () {
         assert.match(msg.payload, /already part of this call chain/);
     });
 });
+
+describe('ftb-agent confirmation', function () {
+    // An agent with one local MCP Client, "Arcane": restart is marked confirm, status is not.
+    function setup(script, agentConfig, extraConfigs) {
+        const calls = [];
+        const server = {
+            listTools: () => [{ name: 'restart', readOnly: false, inputSchema: { type: 'object', properties: {} } },
+                { name: 'status', readOnly: true, inputSchema: { type: 'object', properties: {} } }],
+            callTool: async (name, args) => { calls.push([name, args]); return { ok: true, text: name + ' ok' }; }
+        };
+        const m = model(script);
+        const nodes = { model1: m, srv: server };
+        const cfg = Object.assign({ id: 'agent1', prefixTime: false, instructions: 'x', wires: [[], [], ['tools1']] }, agentConfig);
+        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server' }, { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
+            { id: cfg.id, type: 'ftb-agent', wires: cfg.wires }].concat(extraConfigs || []));
+        createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', name: 'Arcane',
+            access: { mode: 'approved', allow: ['restart', 'status'], known: ['restart', 'status'], confirm: ['restart'] } });
+        const node = createAgent(RED, cfg);
+        return { node, m, calls, RED };
+    }
+    const restart = (args, content) => ({ role: 'assistant', content: content === undefined ? 'I will restart web.' : content,
+        tool_calls: [{ id: 'r1', type: 'function', function: { name: 'restart', arguments: JSON.stringify(args || { name: 'web' }) } }] });
+    const said = text => ({ role: 'assistant', content: text });
+    const alice = (payload, extra) => Object.assign({ payload, sessionId: 's', jwtClaims: { sub: 'alice' } }, extra);
+
+    // Sends msg and resolves with output 1, calling onApproval with what output 4 sends.
+    function runAll(node, msg, onApproval) {
+        return new Promise((resolve, reject) => {
+            node.emit('input', msg, out => {
+                if (out[3] && onApproval) onApproval(out[3]);
+                if (out[0]) resolve(out[0]);
+            }, err => { if (err) reject(err); });
+        });
+    }
+
+    it('answers with the waiting call written out by the node, and "ja" makes exactly that call', async function () {
+        const { node, m, calls, RED } = setup([restart(), said('Restarted.')]);
+        const first = await runAll(node, alice('restart web', { _mcpCallId: 'c1' }));
+        assert.strictEqual(first._mcpCallId, 'c1');
+        assert.match(first.payload, /^I will restart web\.\n\ntest is waiting for your approval/);
+        assert.ok(first.payload.includes('- `restart` (Arcane): `{"name":"web"}`'));
+        assert.ok(first.agent.pending.id);
+        assert.deepStrictEqual(calls, []);
+        // nothing written until the turn is done
+        assert.deepStrictEqual(RED.contexts.get('agent1').get('session:alice:s').messages, []);
+
+        const second = await runAll(node, alice('Ja, kör', { _mcpCallId: 'c2' }));
+        assert.strictEqual(second.payload, 'Restarted.');
+        assert.strictEqual(second._mcpCallId, 'c2');
+        assert.strictEqual(second.agent.resumed.approved, true);
+        assert.deepStrictEqual(calls, [['restart', { name: 'web' }]]);
+        assert.deepStrictEqual(m.seen[1].messages.map(x => x.role), ['system', 'user', 'assistant', 'tool']);
+        assert.strictEqual(m.seen[1].messages[3].content, 'restart ok');
+        const entry = RED.contexts.get('agent1').get('session:alice:s');
+        assert.deepStrictEqual(entry.messages.map(x => x.content), ['restart web', 'Restarted.']);
+        assert.strictEqual(entry.pending, undefined);
+    });
+
+    it('cancels the waiting call on any other message, notes it, and answers that message', async function () {
+        const { node, m, calls } = setup([restart(), said('Fine, I left it.')]);
+        await runAll(node, alice('restart web'));
+        const r = await runAll(node, alice('nej, låt bli'));
+        assert.strictEqual(r.payload, 'Fine, I left it.');
+        assert.deepStrictEqual(calls, []);
+        assert.deepStrictEqual(m.seen[1].messages.slice(1).map(x => x.content), ['restart web',
+            '[Not done: restart (Arcane) {"name":"web"} — the user did not approve it.]', 'nej, låt bli']);
+    });
+
+    it('lets nobody else approve it, and an expired request makes no call', async function () {
+        const { node, m, calls, RED } = setup([restart(), said('Hi Mallory.'), said('That request expired.')]);
+        await runAll(node, alice('restart web'));
+        await runAll(node, { payload: 'ja', sessionId: 's', jwtClaims: { sub: 'mallory' } });
+        assert.deepStrictEqual(calls, []);
+        assert.deepStrictEqual(m.seen[1].messages.slice(1).map(x => x.content), ['ja']);
+        const entry = RED.contexts.get('agent1').get('session:alice:s');
+        assert.ok(entry.pending);
+        entry.pending.expiresAt = Date.now() - 1;
+        await runAll(node, alice('ja'));
+        assert.deepStrictEqual(calls, []);
+        assert.match(m.seen[2].messages[2].content, /the approval request expired/);
+        assert.strictEqual(RED.contexts.get('agent1').get('session:alice:s').pending, undefined);
+    });
+
+    it('asks the flow on output 4 and goes on with its answer, the caller waiting', async function () {
+        const { node, calls } = setup([restart(), said('Restarted.')], { wires: [[], [], ['tools1'], ['approver']] });
+        let request;
+        const r = await runAll(node, alice('restart web', { _mcpCallId: 'c1' }), out => {
+            request = out;
+            setImmediate(() => node.emit('input', { approval: Object.assign({}, out.approval, { approved: true }) }, () => {}, () => {}));
+        });
+        assert.strictEqual(request.topic, 'approval');
+        // the request sent back without an answer is neither a question nor an approval
+        node.emit('input', { payload: request.payload, approval: request.approval }, () => assert.fail('answered'), () => {});
+        assert.deepStrictEqual(request.approval.calls, [{ tool: 'restart', source: 'Arcane', args: { name: 'web' } }]);
+        assert.strictEqual(request.approval.user, 'alice');
+        assert.strictEqual(r.payload, 'Restarted.');
+        assert.strictEqual(r._mcpCallId, 'c1');
+        assert.deepStrictEqual(calls, [['restart', { name: 'web' }]]);
+    });
+
+    it('falls back to the conversation when the flow does not answer in time, and the flow may still approve later', async function () {
+        const { node, calls, RED } = setup([restart(), said('Restarted later.')],
+            { wires: [[], [], ['tools1'], ['approver']], approvalWait: '0' });
+        let request;
+        const first = await runAll(node, alice('restart web', { _mcpCallId: 'c1' }), out => { request = out; });
+        assert.ok(first.agent.pending);
+        assert.strictEqual(first.agent.pending.id, request.approval.id);
+        const late = await runAll(node, { approval: Object.assign({}, request.approval, { approved: true }) });
+        assert.strictEqual(late.payload, 'Restarted later.');
+        assert.strictEqual(late.sessionId, 's');
+        assert.strictEqual(late._mcpCallId, undefined);
+        assert.strictEqual(late.approval, undefined);
+        assert.deepStrictEqual(calls, [['restart', { name: 'web' }]]);
+        assert.deepStrictEqual(RED.contexts.get('agent1').get('session:alice:s').messages.map(x => x.content),
+            ['restart web', 'Restarted later.']);
+    });
+
+    it('refuses such a call in a delegated task, and without a session or an approval flow', async function () {
+        for (const msg of [
+            alice('restart web', { parts: { id: 'p', index: 0, count: 2, type: 'object', key: 'Docker' },
+                dispatch: { mode: 'delegate', question: 'q', chain: ['disp1'] } }),
+            { payload: 'restart web' }
+        ]) {
+            const { node, m, calls } = setup([restart({}, null), said('I would restart web.')]);
+            const r = await runAll(node, msg);
+            assert.strictEqual(r.payload, 'I would restart web.');
+            assert.deepStrictEqual(calls, []);
+            assert.match(m.seen[1].messages.at(-1).content, /requires the user's confirmation/);
+        }
+    });
+
+    it('behind a dispatcher, an approving message goes to the waiting agent without a model call; another cancels', async function () {
+        const dm = model([said('Something else, then.')]);
+        const { node: agent, calls, RED } = setup([restart(), said('Restarted.'), restart(), said('unused')],
+            { id: 'arc', memoryScope: 'shared' }, [{ id: 'disp1', type: 'ftb-agent-dispatcher', wires: [[], ['arc'], [], []] }]);
+        RED.nodes.getNode = (orig => id => id === 'model2' ? dm : orig(id))(RED.nodes.getNode);
+        const disp = createDispatcher(RED, { model: 'model2' });
+
+        await runAll(agent, alice('restart web'));
+        const out = await route(disp, alice('ok'));
+        assert.strictEqual(dm.seen.length, 0);
+        assert.deepStrictEqual([out[1].dispatch.mode, out[1].dispatch.route], ['handoff', 'Docker']);
+        const r = await runAll(agent, out[1]);
+        assert.strictEqual(r.payload, 'Restarted.');
+        assert.deepStrictEqual(calls, [['restart', { name: 'web' }]]);
+
+        await runAll(agent, alice('restart web again'));
+        const out2 = await route(disp, alice('what else?'));
+        assert.strictEqual(out2[0].payload, 'Something else, then.');
+        assert.strictEqual(RED.globalData.get('ftb-agents:conversation:alice:s').pending, undefined);
+        assert.match(dm.seen[0].messages.at(-2).content, /^\[Not done: restart/);
+    });
+});

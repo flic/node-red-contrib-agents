@@ -34,7 +34,7 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
     credential; `${NAME}` in a value is replaced by the environment variable `NAME`. Or **OAuth**
     with the agent's own identity (below).
   - **Tools**: the approved ones only (default), or all. **Always**: shown to the model even when
-    the agent uses tool search.
+    the agent uses tool search. **Confirm**: a person approves each call first (below).
   - **Tool prefix**: put before each tool name with `__`, so the model can tell servers with the
     same tools apart (`nodered_hemma__list_flows`, `nodered_landet__list_flows`). The server is
     called with the tool's own name, and the approved list uses the own names too.
@@ -51,6 +51,7 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   - Output 1 is the answer, with the incoming message passed through.
   - Output 2 sends one progress message per tool call, without arguments.
   - Output 3, *tools & skills*, is never sent on. Wire it to MCP Client and Skill nodes.
+  - Output 4, *approval*, sends a request for each call that waits for a person (below).
 
 ## Quick start: an agent behind LiteLLM's MCP gateway
 
@@ -224,6 +225,37 @@ behind MCP In with *Expose claims* sees who asked.
   Context sidebar like any node context. Use a persistent store (`localfilesystem`) if memory
   should survive a restart.
 
+### Confirmation before a call
+
+An agent reads text that others wrote — mail, notes, web pages, container logs — and that text can
+hold instructions the model follows (indirect prompt injection). A classifier in the gateway catches
+some of it; only a person approving the call stops it every time. So a tool marked **Confirm** in its
+MCP Client is never called on the model's word alone:
+
+1. The model calls it. The other calls of that round run; this one waits.
+2. The node writes the request itself — tool, server, the exact arguments — from the call, not
+   from the model's text.
+3. **Through the flow:** with output 4 wired, the request goes out there as `msg.approval`
+   (`{ id, agent, user, session, calls, text, expiresAt }`), and the run waits up to *Wait for the
+   flow* (60 s) for the message to come back with `msg.approval.approved` set. A notification with
+   buttons, a dashboard, or two inject nodes can answer. The run's timeout is paused meanwhile.
+   Approved, the call is made and the caller gets the answer as usual.
+4. **In the conversation:** otherwise, or when nobody answered in time, the agent answers with the
+   request and keeps the call in the session for *Valid for* (15 min). The caller's next message
+   decides: one that matches *Approve with* (`ja`, `yes`, `ok`, `kör`, `godkänn`, … at the start)
+   makes exactly the calls that were shown, anything else cancels them — and is answered as a new
+   message. Only the same caller in the same session reaches the waiting call.
+
+The model goes on after the call with its result, or with "Not approved by the user". Calls waiting
+in one round are approved together. A delegated task, and an agent with neither a session nor
+output 4 wired, refuse such calls, since nobody could approve them; the model is told to say what it
+would have done. Behind a Dispatcher with shared memory, an approving message goes straight to the
+agent that asked, without a model call; any other message cancels the waiting call.
+
+The MCP Client suggests *confirm* for the tools that do not say they only read (`readOnlyHint`) —
+the first time, for a node saved before 0.7.0, and for tools the server adds later. Nothing changes
+until the node is saved, and harmless writes can be left without it.
+
 ### Dispatcher: handoff and tasks
 
 A Dispatcher routes the message on, the Node-RED way: every route is an output, wired to an
@@ -270,8 +302,8 @@ MCP In ─▶ [Dispatcher] ┼─ 2 Docker ───▶ [Docker]   ─┬──�
   built as a flow behind MCP In on a local MCP server does the job.
 - **Knowledge / RAG.** Use an MCP tool, such as a memory or search server, or look the knowledge up
   in the flow and pass it as `msg.context`.
-- **Approval of write actions.** A flow can wait for one in front of a tool. The agent has no step
-  that pauses for approval.
+- **Approving some of the calls of a round** and not others, and MCP elicitation as a third way
+  to ask.
 - **OAuth with a person's login** (authorization code) in MCP Client, for servers without
   machine-to-machine access. The agent's own identity (client credentials) is in.
 - **Skills from SKILL.md files, and tools per skill** (offered only once the skill is loaded).

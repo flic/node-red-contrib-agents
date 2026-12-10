@@ -50,4 +50,19 @@ describe('lib/memory', function () {
         assert.strictEqual(await s.prune(), 1);
         assert.strictEqual(store.data.size, 0);
     });
+
+    it('keeps one call waiting for approval, through later turns, and says when it has expired', async function () {
+        let t = 0;
+        const s = createSessionStore(memStore(), { now: () => t });
+        assert.strictEqual(await s.getPending('x'), null);
+        await s.setPending('x', { id: 'p1', expiresAt: 100 });
+        await s.append('x', [], [u('q'), a('answer')]);
+        assert.deepStrictEqual(await s.load('x'), [u('q'), a('answer')]);
+        assert.deepStrictEqual(await s.getPending('x'), { id: 'p1', expiresAt: 100, expired: false });
+        t = 200;
+        assert.strictEqual((await s.getPending('x')).expired, true);
+        await s.clearPending('x');
+        assert.strictEqual(await s.getPending('x'), null);
+        assert.deepStrictEqual(await s.load('x'), [u('q'), a('answer')]);
+    });
 });

@@ -7,6 +7,10 @@
 //             mode) collects the answers into { route: answer } for an agent that sums them up.
 // The conversation lives in the shared memory (lib/context-store.js), so whoever answers writes
 // the turn and the dispatcher sees it at the next question.
+//
+// A call waiting for approval in the conversation (nodes/agent.js) belongs to the agent that asked:
+// a message that approves it goes straight to that agent's route, without asking the model; any
+// other message cancels it, and is routed as usual.
 
 const crypto = require('node:crypto');
 const { routingTools, routingPrompt, decide } = require('../lib/dispatch');
@@ -14,6 +18,8 @@ const { createSessionStore } = require('../lib/memory');
 const { buildSystemPrompt } = require('../lib/template');
 const { contextStore, SHARED_PREFIX } = require('../lib/context-store');
 const { inputText } = require('./agent');
+const { approvePattern, notMadeNote } = require('../lib/confirm');
+const { wiredNodes } = require('../lib/wiring');
 
 module.exports = function (RED) {
     function Dispatcher(config) {
@@ -79,7 +85,33 @@ module.exports = function (RED) {
                     : RED.util.evaluateNodeProperty(config.session || 'sessionId', config.sessionType || 'msg', node, msg);
                 sessionId = rawSession === undefined || rawSession === null || rawSession === '' ? undefined : String(rawSession);
                 const memoryKey = sessionId ? ((claims && claims.sub) || 'anonymous') + ':' + sessionId : undefined;
-                const history = sessions && memoryKey ? await sessions.load(memoryKey) : [];
+                let history = sessions && memoryKey ? await sessions.load(memoryKey) : [];
+                const chain = prior.concat(node.id);
+                // The agents' Session property may read from a payload a task or a Join replaces.
+                const session = sessionId;
+
+                const waiting = sessions && memoryKey ? await sessions.getPending(memoryKey) : null;
+                if (waiting && waiting.agentId !== node.id) {
+                    if (!waiting.expired && approvePattern(waiting.approveWith).re.test(input)) {
+                        const route = routing.offered.find(r => wiredNodes(RED, node, r.output).some(n => n.id === waiting.agentId));
+                        const info = { name, sessionId, usage: {}, durationMs: Date.now() - started, approval: waiting.id };
+                        if (!route) {
+                            answer('The call waiting for approval belongs to "' + waiting.agent + '", which no route of this dispatcher reaches.',
+                                Object.assign(info, { routedTo: [], mode: 'refused' }));
+                        } else {
+                            msg.dispatch = { from: name, route: route.name, mode: 'handoff', chain, session,
+                                agent: Object.assign(info, { routedTo: [route.name], mode: 'handoff' }) };
+                            out[route.output] = msg;
+                            send(out);
+                            node.status({ fill: 'green', shape: 'dot', text: '→ ' + route.name + ' (approval)' });
+                        }
+                        return done();
+                    }
+                    await sessions.clearPending(memoryKey);
+                    await sessions.append(memoryKey, history, [{ role: 'user', content: waiting.input },
+                        { role: 'assistant', content: notMadeNote(waiting.calls, waiting.expired ? 'expired' : 'declined') }]);
+                    history = await sessions.load(memoryKey);
+                }
 
                 const system = buildSystemPrompt(config.instructions || '', {
                     user: claims && claims.sub, context: msg.context, prefixTime: config.prefixTime !== false
@@ -96,9 +128,6 @@ module.exports = function (RED) {
                 });
                 const decision = decide(res.message || {}, routing);
                 const info = { name, model: model.model, sessionId, usage: res.usage || {}, durationMs: Date.now() - started };
-                const chain = prior.concat(node.id);
-                // The agents' Session property may read from a payload a task or a Join replaces.
-                const session = sessionId;
 
                 if (decision.kind === 'answer' || decision.kind === 'refused') {
                     const text = decision.kind === 'answer' ? decision.text : 'The dispatcher could not route the question: ' + decision.reason;

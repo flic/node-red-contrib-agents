@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert');
-const { runAgent, progressLabel } = require('../lib/agent-loop');
+const { runAgent, progressLabel, NOT_APPROVED } = require('../lib/agent-loop');
 
 const toolCall = (id, name, args) => ({ id, type: 'function', function: { name, arguments: typeof args === 'string' ? args : JSON.stringify(args) } });
 
@@ -158,5 +158,74 @@ describe('lib/agent-loop', function () {
         assert.deepStrictEqual(chat.seen[0].tools.map(t => t.function.name), ['get', 'slow']);
         assert.strictEqual(r.loadedTools.length, 0);
     });
-});
 
+    describe('confirmation', function () {
+        const confirming = (calls) => Object.assign(toolset(async (name, args) => {
+            calls.push([name, args]);
+            return { content: [{ type: 'text', text: name + ' done' }] };
+        }), { confirm: new Set(['slow']) });
+
+        it('runs the other calls of the round and pauses with the waiting ones and their arguments', async function () {
+            const calls = [];
+            const chat = scripted([
+                { role: 'assistant', content: 'I will restart it.', tool_calls: [toolCall('1', 'get', { a: 1 }), toolCall('2', 'slow', { name: 'web' })] }
+            ]);
+            const r = await runAgent({ chat, system: 's', input: 'q', toolset: confirming(calls), confirm: 'pause' });
+            assert.deepStrictEqual(calls, [['get', { a: 1 }]]);
+            assert.strictEqual(r.text, undefined);
+            assert.deepStrictEqual(r.paused.calls, [{ id: '2', name: 'slow', args: { name: 'web' } }]);
+            assert.deepStrictEqual(r.paused.done.map(d => [d.id, d.content]), [['1', 'get done']]);
+            assert.strictEqual(r.paused.text, 'I will restart it.');
+            assert.strictEqual(r.paused.step, 0);
+            assert.deepStrictEqual(r.paused.messages.map(m => m.role), ['user', 'assistant']);
+        });
+
+        it('makes exactly the waiting calls when approved, the results in call order, and goes on', async function () {
+            const calls = [];
+            const paused = (await runAgent({ chat: scripted([
+                { role: 'assistant', tool_calls: [toolCall('1', 'get', {}), toolCall('2', 'slow', { name: 'web' })] }
+            ]), input: 'q', toolset: confirming(calls), confirm: 'pause' })).paused;
+            const chat = scripted([{ role: 'assistant', content: 'restarted' }]);
+            const r = await runAgent({ chat, system: 's', history: [{ role: 'user', content: 'old' }, { role: 'assistant', content: 'a' }],
+                toolset: confirming(calls), confirm: 'pause', resume: { paused, approved: true } });
+            assert.strictEqual(r.text, 'restarted');
+            assert.deepStrictEqual(calls, [['get', {}], ['slow', { name: 'web' }]]);
+            const sent = chat.seen[0].messages;
+            assert.deepStrictEqual(sent.map(m => m.role), ['system', 'user', 'assistant', 'user', 'assistant', 'tool', 'tool']);
+            assert.deepStrictEqual(sent.slice(5).map(m => [m.tool_call_id, m.content]), [['1', 'get done'], ['2', 'slow done']]);
+            assert.deepStrictEqual(r.newMessages.map(m => m.role), ['user', 'assistant', 'tool', 'tool', 'assistant']);
+        });
+
+        it('tells the model when the user did not approve, and makes no call', async function () {
+            const calls = [];
+            const paused = (await runAgent({ chat: scripted([
+                { role: 'assistant', tool_calls: [toolCall('2', 'slow', {})] }
+            ]), input: 'q', toolset: confirming(calls), confirm: 'pause' })).paused;
+            const chat = scripted([{ role: 'assistant', content: 'ok, left alone' }]);
+            const r = await runAgent({ chat, toolset: confirming(calls), confirm: 'pause', resume: { paused, approved: false } });
+            assert.strictEqual(r.text, 'ok, left alone');
+            assert.deepStrictEqual(calls, []);
+            assert.strictEqual(chat.seen[0].messages.at(-1).content, NOT_APPROVED);
+        });
+
+        it('refuses a call that needs confirmation when nobody can give it', async function () {
+            const calls = [];
+            const chat = scripted([
+                { role: 'assistant', tool_calls: [toolCall('1', 'get', {}), toolCall('2', 'slow', {})] },
+                { role: 'assistant', content: 'I would restart it' }
+            ]);
+            const r = await runAgent({ chat, input: 'q', toolset: confirming(calls), confirm: 'refuse' });
+            assert.strictEqual(r.text, 'I would restart it');
+            assert.deepStrictEqual(calls, [['get', {}]]);
+            assert.match(chat.seen[1].messages.at(-1).content, /requires the user's confirmation/);
+            assert.deepStrictEqual(r.toolCalls.map(t => [t.tool, t.ok]), [['get', true], ['slow', false]]);
+        });
+
+        it('calls a confirm tool as before when the caller does not ask for confirmation', async function () {
+            const calls = [];
+            const chat = scripted([{ role: 'assistant', tool_calls: [toolCall('2', 'slow', {})] }, { role: 'assistant', content: 'done' }]);
+            await runAgent({ chat, input: 'q', toolset: confirming(calls) });
+            assert.deepStrictEqual(calls, [['slow', {}]]);
+        });
+    });
+});

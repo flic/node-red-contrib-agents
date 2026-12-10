@@ -65,7 +65,8 @@
         <span id="ftb-agent-mcp-select" style="margin-left:10px; display:none;">
             <a href="#" id="ftb-agent-mcp-read">reading ones</a> ·
             <a href="#" id="ftb-agent-mcp-allnone">all / none</a> ·
-            <a href="#" id="ftb-agent-mcp-always">always: all / none</a>
+            <a href="#" id="ftb-agent-mcp-always">always: all / none</a> ·
+            <a href="#" id="ftb-agent-mcp-confirm">confirm: writing ones</a>
         </span>
     </div>
     <div class="form-row">
@@ -114,6 +115,12 @@
     <p><strong>Always</strong>: for an agent with tool search on, these tools are shown to the model
     from the start; the others it finds with <code>search_tools</code>. Without tool search the
     column does nothing. <em>always: all / none</em> makes a small server always present.</p>
+    <p><strong>Confirm</strong>: a person approves each call before it is made (see the LLM-Agent's
+    help, <em>Confirmation</em>). It guards against instructions hidden in what the agent reads. The
+    tools that do not say they only read are suggested — the first time, for a node saved before this
+    column existed, and for tools the server adds later — and nothing changes until the node is
+    saved. <em>confirm: writing ones</em> suggests them again. Leave it off for harmless writes the
+    agent should just make.</p>
     <p><strong>Tool prefix</strong>: put before each tool's name with <code>__</code>, so the model
     can tell servers with the same tools apart: <code>nodered_hemma__list_flows</code> and
     <code>nodered_landet__list_flows</code>. The server is called with the tool's own name, and the
@@ -146,7 +153,7 @@
             scope:        { value: '' },
             timeout:      { value: '60', validate: v => v === '' || /^\d+$/.test(v) },
             cacheSeconds: { value: '300', validate: v => v === '' || /^\d+$/.test(v) },
-            access:       { value: { mode: 'approved', allow: [], known: [], always: [] } },
+            access:       { value: { mode: 'approved', allow: [], known: [], always: [], confirm: [] } },
             // Undefined passes: an MCP Client saved before 0.5.0 has no prefix.
             toolPrefix:   { value: '', validate: v => v === undefined || /^[A-Za-z0-9_-]{0,30}$/.test(v) }
         },
@@ -207,7 +214,12 @@
                 const always = new Set(access.always || []);
                 const first = known.size === 0;
                 const table = $('<table style="width:100%; border-collapse:collapse;">').appendTo(out);
-                $('<tr style="opacity:0.7; font-size:11px;">').append($('<td>').text('use'), $('<td>').text('always'), $('<td>'))
+                // A node saved before confirm existed, and tools seen for the first time, get the suggestion.
+                const confirm = new Set(access.confirm || []);
+                const suggest = t => t.readOnly !== true;
+                const confirmed = t => (!Array.isArray(access.confirm) || first || !known.has(t.name)) ? suggest(t) : confirm.has(t.name);
+                $('<tr style="opacity:0.7; font-size:11px;">').append($('<td>').text('use'), $('<td>').text('always'),
+                    $('<td>').text('confirm'), $('<td>'))
                     .appendTo(table);
                 tools.forEach(function (t) {
                     const checked = first ? t.readOnly === true : allow.has(t.name);
@@ -218,6 +230,9 @@
                     $('<td style="width:40px; vertical-align:top;" title="Shown to the model even with tool search">').append(
                         $('<input type="checkbox" class="ftb-agent-mcp-always" style="width:auto; margin:2px 0 0 0;">')
                             .attr('data-name', t.name).prop('checked', always.has(t.name))).appendTo(row);
+                    $('<td style="width:48px; vertical-align:top;" title="A person approves each call">').append(
+                        $('<input type="checkbox" class="ftb-agent-mcp-confirm" style="width:auto; margin:2px 0 0 0;">')
+                            .attr('data-name', t.name).prop('checked', confirmed(t))).appendTo(row);
                     const cell = $('<td style="padding:2px 0 4px 4px;">').appendTo(row);
                     cell.append($('<code>').text(t.name));
                     if (t.readOnly === true) cell.append(badge('read', '#3a7'));
@@ -258,6 +273,13 @@
                 const boxes = $('.ftb-agent-mcp-tool');
                 boxes.prop('checked', boxes.filter(':checked').length !== boxes.length);
             });
+            $('#ftb-agent-mcp-confirm').on('click', function (e) {
+                e.preventDefault();
+                $('.ftb-agent-mcp-confirm').each(function () {
+                    const t = (shown || []).find(x => x.name === $(this).attr('data-name'));
+                    $(this).prop('checked', !!(t && t.readOnly !== true));
+                });
+            });
             $('#ftb-agent-mcp-always').on('click', function (e) {
                 e.preventDefault();
                 const boxes = $('.ftb-agent-mcp-always');
@@ -267,7 +289,7 @@
             providerSelect.on('change', () => { if (shown) { shown = null; out.text('Fetch the tools of this server.'); $('#ftb-agent-mcp-select').hide(); } });
         },
         oneditsave: function () {
-            const prev = this.access || { mode: 'approved', allow: [], known: [], always: [] };
+            const prev = this.access || { mode: 'approved', allow: [], known: [], always: [], confirm: [] };
             const mode = $('#ftb-agent-mcp-mode').val();
             const boxes = $('.ftb-agent-mcp-tool');
             if (boxes.length) {
@@ -279,9 +301,12 @@
                     if ($(this).prop('checked')) allow.push($(this).attr('data-name'));
                 });
                 $('.ftb-agent-mcp-always:checked').each(function () { always.push($(this).attr('data-name')); });
-                this.access = { mode, allow, known, always };
+                const confirm = [];
+                $('.ftb-agent-mcp-confirm:checked').each(function () { confirm.push($(this).attr('data-name')); });
+                this.access = { mode, allow, known, always, confirm };
             } else {
-                this.access = { mode, allow: prev.allow || [], known: prev.known || [], always: prev.always || [] };
+                this.access = Object.assign({ mode, allow: prev.allow || [], known: prev.known || [], always: prev.always || [] },
+                    Array.isArray(prev.confirm) ? { confirm: prev.confirm } : {});
             }
         }
     });

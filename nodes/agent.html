@@ -84,6 +84,23 @@
         <input type="text" id="node-input-capChars" style="width:90px"> characters
     </div>
     <div class="form-row">
+        <label for="node-input-approveWith"><i class="fa fa-check-square-o"></i> Approve with</label>
+        <input type="text" id="node-input-approveWith" style="width:70%" placeholder="default: ja, yes, ok, kör, godkänn …">
+    </div>
+    <div class="form-row">
+        <label for="node-input-approvalMinutes">&nbsp;&nbsp;Valid for (min)</label>
+        <input type="text" id="node-input-approvalMinutes" style="width:60px">
+        <label for="node-input-approvalWait" style="width:auto; margin-left:12px;">Wait for the flow (s)</label>
+        <input type="text" id="node-input-approvalWait" style="width:60px">
+    </div>
+    <div class="form-row" style="margin-bottom:4px;">
+        <label for="node-input-confirmText">&nbsp;&nbsp;Confirmation text</label>
+    </div>
+    <div class="form-row">
+        <textarea id="node-input-confirmText" rows="3" style="width:100%; font-family:monospace;"
+            placeholder="{agent} is waiting for your approval before making this call: {calls} Answer yes to make it; anything else cancels it. The request is valid for {minutes} minutes."></textarea>
+    </div>
+    <div class="form-row">
         <label for="node-input-onError"><i class="fa fa-exclamation-triangle"></i> On error</label>
         <select id="node-input-onError" style="width:70%">
             <option value="output">answer with the reason on output 1</option>
@@ -130,6 +147,14 @@
         </li>
         <li>Progress: one message per tool call, <code>{ label, tool, step }</code>, without arguments.</li>
         <li>Tools &amp; skills: never sent on. Wire it to MCP Client and Skill nodes.</li>
+        <li>Approval: a call that waits for a person (see <em>Confirmation</em>).
+            <dl class="message-properties">
+                <dt>approval <span class="property-type">object</span></dt>
+                <dd><code>{ id, agent, user, session, calls: [{ tool, source, args }], text, expiresAt }</code>,
+                also in <code>payload</code>. Set <code>msg.approval.approved</code> to <code>true</code> or
+                <code>false</code> and send the message back to the agent's input.</dd>
+            </dl>
+        </li>
     </ol>
 
     <h3>Instructions</h3>
@@ -212,6 +237,30 @@
     answer in the history. Shared memory keeps questions and answers only; <em>full</em> falls back
     to that. The agents must read the same <strong>Session</strong> property.</p>
 
+    <h3>Confirmation</h3>
+    <p>A tool marked <em>confirm</em> in its MCP Client is never called on the model's word alone. Text
+    the agent reads — a mail, a note, a web page, a container log — may hold instructions, and a model
+    can be talked into following them. So the call waits, and a person approves it, as this node
+    writes it out: the tool, its server and the exact arguments. The model does not phrase it.</p>
+    <p><strong>Through the flow.</strong> With the fourth output wired, the request goes out there and
+    the run waits up to <strong>Wait for the flow</strong> seconds (default 60) for
+    <code>msg.approval = { id, approved }</code> on the input — from a notification with buttons, a
+    dashboard, or two inject nodes. The run's timeout is paused meanwhile; an MCP In in front needs a
+    timeout that covers the wait. Approved, the run goes on and answers the caller as usual.</p>
+    <p><strong>In the conversation.</strong> Without the output wired, or when nobody answered in
+    time, the agent answers with the request, keeps the waiting call in the session for
+    <strong>Valid for</strong> minutes (default 15), and the caller's next message decides: one that
+    matches <strong>Approve with</strong> (a regular expression, case ignored; by default <em>ja, yes,
+    ok, kör, godkänn</em> and a few more at the start) makes exactly the calls that were shown, and
+    the run goes on; any other message cancels them and is answered as usual. Only the same caller in
+    the same session can approve. A flow may still approve such a request later; the answer then goes
+    out on output 1 without a caller, and the turn is written to the session.</p>
+    <p>Several calls waiting in one round are approved or cancelled together. A delegated task, and an
+    agent with neither a session nor the approval output wired, refuse such calls: nobody could
+    approve them, and the model is told to say what it would have done. <strong>Confirmation
+    text</strong> is the request's wording, with <code>{agent}</code>, <code>{calls}</code> and
+    <code>{minutes}</code>.</p>
+
     <h3>Behind a Dispatcher</h3>
     <p>A message from a Dispatcher carries <code>msg.dispatch</code>. A handoff is answered like any
     question. A delegated task (<code>msg.parts</code> set) runs without history and writes nothing;
@@ -274,11 +323,16 @@
             toolSearch:   { value: 'auto' },
             toolSearchChars: { value: '12000', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             toolSearchNames: { value: false },
+            approveWith:  { value: '', validate: function (v) { try { new RegExp(v || '.'); return true; } catch (e) { return false; } } },
+            approvalMinutes: { value: '15', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            approvalWait: { value: '60', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            confirmText:  { value: '' },
             onError:      { value: 'output' }
         },
         inputs: 1,
-        outputs: 3,
-        outputLabels: ['answer', 'progress', 'tools & skills: wire to MCP Client and Skill nodes'],
+        outputs: 4,
+        outputLabels: ['answer', 'progress', 'tools & skills: wire to MCP Client and Skill nodes',
+            'approval: calls waiting for a person; answer with msg.approval.approved'],
         icon: 'font-awesome/fa-user-circle-o',
         label: function () { return this.name || 'LLM-Agent'; },
         oneditprepare: function () {
@@ -296,10 +350,13 @@
                     } else {
                         const a = t.access || {};
                         const what = a.mode === 'all' ? 'all tools' : (a.allow || []).length + ' approved';
-                        const pinned = (a.always || []).filter(n => a.mode === 'all' || (a.allow || []).includes(n)).length;
+                        const offered = n => a.mode === 'all' || (a.allow || []).includes(n);
+                        const pinned = (a.always || []).filter(offered).length;
+                        const confirmed = (a.confirm || []).filter(offered).length;
                         icon = 'fa-wrench';
                         text = (t.name || (t.connection === 'remote' ? t.url : 'MCP Client'))
-                            + ' (' + (t.connection === 'remote' ? 'remote' : 'Node-RED') + ', ' + what + (pinned ? ', ' + pinned + ' always' : '') + ')';
+                            + ' (' + (t.connection === 'remote' ? 'remote' : 'Node-RED') + ', ' + what
+                            + (pinned ? ', ' + pinned + ' always' : '') + (confirmed ? ', ' + confirmed + ' confirmed' : '') + ')';
                     }
                     $('<div>').append($('<i class="fa ' + icon + '">'))
                         .append(document.createTextNode(' ' + text)).appendTo(list);

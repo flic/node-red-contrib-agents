@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert');
-const { createAccess, defaultAllow, statusText, normalize } = require('../lib/tool-access');
+const { createAccess, defaultAllow, defaultConfirm, statusText, normalize } = require('../lib/tool-access');
 const { readOnlyOf, localSource, withAccess } = require('../lib/tool-source');
 
 const tools = names => names.map(name => ({ name }));
@@ -13,20 +13,31 @@ describe('lib/tool-access', function () {
         assert.ok(!a.allows('set'));
         assert.ok(!a.allows('added_later'));
         const s = a.summarize(tools(['get', 'set', 'added_later']));
-        assert.deepStrictEqual(s, { total: 3, offered: 1, unreviewed: ['added_later'], always: 0 });
+        assert.deepStrictEqual(s, { total: 3, offered: 1, unreviewed: ['added_later'], always: 0, confirm: 0 });
         assert.strictEqual(statusText(s), '1 of 3 tools, 1 new not approved');
     });
 
     it('offers everything in mode all, later tools included', function () {
         const a = createAccess({ mode: 'all' });
         assert.ok(a.allows('anything'));
-        assert.deepStrictEqual(a.summarize(tools(['x', 'y'])), { total: 2, offered: 2, unreviewed: [], always: 0 });
+        assert.deepStrictEqual(a.summarize(tools(['x', 'y'])), { total: 2, offered: 2, unreviewed: [], always: 0, confirm: 0 });
     });
 
     it('defaults to approved with nothing allowed, and checks reading tools first', function () {
-        assert.deepStrictEqual(normalize(undefined), { mode: 'approved', allow: [], known: [], always: [] });
+        assert.deepStrictEqual(normalize(undefined), { mode: 'approved', allow: [], known: [], always: [], confirm: [] });
         assert.ok(!createAccess(undefined).allows('x'));
         assert.deepStrictEqual(defaultAllow([{ name: 'r', readOnly: true }, { name: 'w', readOnly: false }, { name: 'u' }]), ['r']);
+    });
+
+    it('asks for confirmation only of approved tools, and suggests the ones that do not say they only read', function () {
+        const a = createAccess({ allow: ['r', 'w'], known: ['r', 'w', 'x'], confirm: ['w', 'x'] });
+        assert.strictEqual(a.confirm('w'), true);
+        assert.strictEqual(a.confirm('x'), false);
+        assert.strictEqual(a.confirm('r'), false);
+        assert.strictEqual(statusText(a.summarize(tools(['r', 'w', 'x']))), '2 of 3 tools, 1 confirmed');
+        assert.deepStrictEqual(defaultConfirm([{ name: 'r', readOnly: true }, { name: 'w', readOnly: false }, { name: 'u' }]), ['w', 'u']);
+        // a node saved before 0.7.0 confirms nothing
+        assert.strictEqual(createAccess({ allow: ['w'], known: ['w'] }).confirm('w'), false);
     });
 });
 
@@ -75,5 +86,8 @@ describe('lib/tool-source', function () {
         assert.strictEqual(statusText(a.summarize(tools(['a', 'b', 'c']))), '2 of 3 tools, 1 always');
         const src = withAccess({ label: 'p', list: async () => tools(['a', 'b', 'c']), call: async () => ({}) }, a);
         assert.deepStrictEqual((await src.list()).map(t => [t.name, !!t.always]), [['a', true], ['b', false]]);
+        const c = withAccess({ label: 'p', list: async () => tools(['a', 'b']), call: async () => ({}) },
+            createAccess({ allow: ['a', 'b'], always: ['a'], confirm: ['a', 'b'] }));
+        assert.deepStrictEqual((await c.list()).map(t => [t.name, !!t.always, !!t.confirm]), [['a', true, true], ['b', false, true]]);
     });
 });
