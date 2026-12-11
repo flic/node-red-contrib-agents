@@ -7,19 +7,23 @@
 // lib/wiring.js), looked up on every run, so a tool node redeployed on its own is picked up
 // without restarting the agent.
 //
+// Memory: the agent keeps none of its own. A turn from Conversation In (nodes/agent-conversation-in.js)
+// carries the session's history in msg.conversation, which the agent reads; Conversation Out writes
+// the turn, whoever answered. Without msg.conversation the agent runs without history — a scheduled
+// flow can call it directly.
+//
 // Behind a dispatcher (nodes/agent-dispatcher.js) the message carries msg.dispatch: a handoff is
-// answered as any question; a delegated task (msg.parts set) is run without history and writes
-// nothing; and after a Join, a payload of { route: answer } with msg.dispatch.question is summed up
-// and written as the question's turn. With memory "shared" every agent and dispatcher in a
-// conversation reads and writes the same session. (Another agent reached through MCP In on a local
-// MCP server is still a tool like any other.)
+// answered as any question; a delegated task (msg.parts set) is run without history; and after a
+// Join, a payload of { route: answer } with msg.dispatch.question is summed up. (Another agent
+// reached through MCP In on a local MCP server is still a tool like any other.)
 //
 // Confirmation (lib/confirm.js): a call to a tool its MCP Client marks "confirm" waits for a person.
 // With the approval output (4) wired the request goes out there, and the run waits a while for
 // msg.approval = { id, approved } on the input; otherwise, or when nobody answered in time, the
-// agent answers with the waiting call written out by this node, keeps it in the session, and the
-// caller's next message approves it ("yes") or cancels it (anything else). A delegated task, or an
-// agent with neither a session nor the output wired, refuses such calls: nobody could approve them.
+// agent answers with the waiting call written out by this node and puts it in msg.conversation.pending,
+// which Conversation Out keeps, and the caller's next message approves it ("yes") or cancels it
+// (anything else). A delegated task, or an agent with neither a conversation with memory nor the
+// output wired, refuses such calls: nobody could approve them.
 
 const crypto = require('node:crypto');
 const { AsyncLocalStorage } = require('node:async_hooks');
@@ -27,9 +31,7 @@ const { runAgent, SEARCH_TOOL, toolSearchPrompt } = require('../lib/agent-loop')
 const { buildToolset } = require('../lib/tools');
 const { wiredNodes } = require('../lib/wiring');
 const { collectSkills, skillsPrompt, skillSource } = require('../lib/skills');
-const { createSessionStore } = require('../lib/memory');
 const { buildSystemPrompt } = require('../lib/template');
-const { contextStore, SHARED_PREFIX } = require('../lib/context-store');
 const { joinedInput } = require('../lib/dispatch');
 const { approvePattern, renderRequest, notMadeNote, isApprovalAnswer } = require('../lib/confirm');
 
@@ -71,12 +73,9 @@ module.exports = function (RED) {
         const maxSteps  = Number(config.maxSteps) || 10;
         const capChars  = config.capChars === '' || config.capChars === undefined ? 40000 : Number(config.capChars);
         const timeoutMs = (Number(config.timeout) || 120) * 1000;
-        const shared = config.memoryScope === 'shared';
-        let memoryMode = config.memory || 'answers';
-        if (shared && memoryMode === 'full') {
-            // Another agent's tool calls do not belong in this one's history.
-            node.warn('Memory "full" cannot be shared between agents; this agent keeps questions and answers.');
-            memoryMode = 'answers';
+        if (config.memory !== undefined && config.memory !== 'off') {
+            node.warn('Memory now lives in the Conversation nodes (0.9.0): put Conversation In before this agent '
+                + 'and Conversation Out after it. The agent\'s own memory settings are ignored.');
         }
         const toolSearchMode = ['off', 'on'].includes(config.toolSearch) ? config.toolSearch : 'auto';
         const toolSearchChars = config.toolSearchChars === '' || config.toolSearchChars === undefined
@@ -89,16 +88,10 @@ module.exports = function (RED) {
         const approvalWired = () => Array.isArray(config.wires) && Array.isArray(config.wires[APPROVAL_PORT])
             && config.wires[APPROVAL_PORT].length > 0;
         // Runs waiting for a flow's answer, by request id; and requests answered in the conversation,
-        // which a flow may still approve later (in memory only: lost on restart).
+        // which a flow may still approve later — with the message they came with, so the answer goes
+        // on to Conversation Out and the channel (in memory only: lost on restart).
         const waiters = new Map();
         const late = new Map();
-        const sessions = memoryMode === 'off' ? null : createSessionStore(
-            contextStore(shared ? node.context().global : node.context(), config.memoryStore), {
-            mode: memoryMode,
-            ...(shared ? { prefix: SHARED_PREFIX } : {}),
-            maxTurns: config.maxTurns === '' || config.maxTurns === undefined ? 20 : Number(config.maxTurns),
-            ttlMs: (config.ttlHours === '' || config.ttlHours === undefined ? 168 : Number(config.ttlHours)) * 3600 * 1000
-        });
 
         // What the tools & skills output is wired to, now: tool sources and skills.
         const wired = () => {
@@ -120,13 +113,12 @@ module.exports = function (RED) {
         const running = new Set();
         const idle = () => node.status(running.size ? { fill: 'blue', shape: 'dot', text: running.size + ' running' } : {});
 
-        let pruneTimer = null;
-        if (sessions) {
-            const prune = () => sessions.prune().catch(e => node.debug('Session prune failed: ' + e.message));
-            pruneTimer = setInterval(prune, 6 * 3600 * 1000);
-            if (pruneTimer.unref) pruneTimer.unref();
-            setTimeout(prune, 60000).unref?.();
-        }
+        // The message a late approval goes on with: as it came, without the history it carried.
+        const keepFor = m => {
+            const copy = RED.util.cloneMessage(m);
+            if (copy.conversation && typeof copy.conversation === 'object') copy.conversation.history = [];
+            return copy;
+        };
 
         const waitForFlow = (id, signal) => new Promise((resolve, reject) => {
             const onAbort = () => { clearTimeout(t); waiters.delete(id); reject(signal.reason || new Error('aborted')); };
@@ -153,14 +145,20 @@ module.exports = function (RED) {
             const searchActive = deferred.length > 0 && (toolSearchMode === 'on'
                 || (toolSearchMode === 'auto' && JSON.stringify(toolset.definitions).length > toolSearchChars));
 
-            const system = buildSystemPrompt(config.instructions || '', {
+            // The flow's context (a channel's instruction, knowledge fetched before the run) goes where
+            // {{context}} stands, or last when the instructions have no place for it.
+            const instructions = config.instructions || '';
+            const context = typeof c.msg.context === 'string' ? c.msg.context.trim()
+                : (c.msg.context === undefined || c.msg.context === null ? '' : JSON.stringify(c.msg.context));
+            const system = buildSystemPrompt(instructions, {
                 user: c.claims && c.claims.sub,
                 context: c.msg.context,
                 prefixTime: config.prefixTime !== false
-            }) + skillsPrompt(skills) + (searchActive ? toolSearchPrompt(toolset, toolSearchNames) : '');
+            }) + (context && !/\{\{\s*context\s*\}\}/.test(instructions) ? '\n\n' + context : '')
+                + skillsPrompt(skills) + (searchActive ? toolSearchPrompt(toolset, toolSearchNames) : '');
 
             const flow = approvalWired();
-            const confirm = c.role === 'task' || (!c.memoryKey && !flow) ? 'refuse' : 'pause';
+            const confirm = c.role === 'task' || (!c.canPause && !flow) ? 'refuse' : 'pause';
             const total = { modelCalls: 0, toolCalls: [], usage: {} };
             const add = r => {
                 total.modelCalls += r.modelCalls || 0;
@@ -189,7 +187,7 @@ module.exports = function (RED) {
                         node.status({ fill: 'blue', shape: 'dot', text: p.label });
                         c.send([null, {
                             topic: 'progress', payload: p, agent: name,
-                            sessionId: c.sessionId, correlationId: c.correlationId, _mcpCallId: c.msg._mcpCallId
+                            sessionId: c.conversationId, correlationId: c.correlationId, _mcpCallId: c.msg._mcpCallId
                         }, null, null]);
                     }
                 }));
@@ -206,16 +204,13 @@ module.exports = function (RED) {
                 const text = renderRequest(config.confirmText, { agent: name, calls, minutes: approvalMinutes });
                 const pending = { id, agentId: node.id, agent: name, approveWith: approve.source, input: result.paused.messages[0].content,
                     correlationId: c.correlationId, calls, text, paused: result.paused, expiresAt, created: Date.now() };
-                if (c.memoryKey) {
-                    await sessions.setPending(c.memoryKey, pending);
-                    late.set(id, { memoryKey: c.memoryKey, sessionId: c.sessionId, claims: c.claims, expiresAt });
-                }
+                if (c.canPause) late.set(id, { msg: keepFor(c.msg), pending, expiresAt });
                 let approved;
                 if (flow) {
-                    const request = { id, agent: name, agentId: node.id, user: c.claims && c.claims.sub, session: c.sessionId,
+                    const request = { id, agent: name, agentId: node.id, user: c.claims && c.claims.sub, session: c.conversationId,
                         calls, text, expiresAt };
                     c.send([null, null, null, { topic: 'approval', payload: request, approval: request, agent: name,
-                        sessionId: c.sessionId, correlationId: c.correlationId }]);
+                        sessionId: c.conversationId, correlationId: c.correlationId }]);
                     node.status({ fill: 'yellow', shape: 'ring', text: 'waiting for approval' });
                     c.timer.pause();
                     try {
@@ -224,8 +219,8 @@ module.exports = function (RED) {
                         c.timer.resume();
                     }
                 }
-                if (approved === undefined && c.memoryKey) return { result, toolset, searchActive, pending };
-                if (c.memoryKey) { await sessions.clearPending(c.memoryKey); late.delete(id); }
+                if (approved === undefined && c.canPause) return { result, toolset, searchActive, pending };
+                late.delete(id);
                 resume = { paused: result.paused, approved: approved === true };
             }
         }
@@ -234,7 +229,7 @@ module.exports = function (RED) {
             const started = Date.now();
 
             // A flow's answer to an approval request: to the run waiting for it, or — after the
-            // conversation answered — a late approval, which goes on from the session.
+            // conversation answered — a late approval, which goes on with the message it came with.
             let lateApproval = null;
             if (!isApprovalAnswer(msg) && msg.approval && typeof msg.approval === 'object' && typeof msg.approval.id === 'string') {
                 // An approval request sent back unanswered is not a question.
@@ -251,9 +246,12 @@ module.exports = function (RED) {
                 }
                 late.delete(msg.approval.id);
                 lateApproval = Object.assign({ approved: msg.approval.approved }, info);
+                msg = info.msg;
+                // Nobody waits for this answer any more: it goes on to Conversation Out and the channel.
+                delete msg._mcpCallId;
             }
 
-            const claims = lateApproval ? lateApproval.claims : (msg.jwtClaims || null);
+            const claims = msg.jwtClaims || null;
             const correlationId = msg.correlationId || msg._msgid;
             msg.correlationId = correlationId;
 
@@ -286,76 +284,64 @@ module.exports = function (RED) {
             running.add(ctrl);
             idle();
 
-            let sessionId;
+            // The conversation the turn belongs to, from Conversation In; a delegated task has none.
+            const conv = msg.conversation && typeof msg.conversation === 'object' && role !== 'task' ? msg.conversation : null;
+            const conversationId = conv ? conv.id : undefined;
             try {
                 if (!model) throw new Error('No model configured');
-                let input;
-                let memoryKey;
-                if (lateApproval) {
-                    sessionId = lateApproval.sessionId;
-                    memoryKey = lateApproval.memoryKey;
-                } else {
-                    // A summary's turn is the question that was asked, not the specialists' answers.
-                    input = role === 'summary' ? joinedInput(msg.dispatch.question, msg.payload)
-                        : inputText(RED.util.evaluateNodeProperty(config.input || 'payload', config.inputType || 'msg', node, msg));
-                    if (!input.trim()) throw new Error('The input is empty');
-                    const rawSession = config.sessionType === 'none' ? undefined
-                        : RED.util.evaluateNodeProperty(config.session || 'sessionId', config.sessionType || 'msg', node, msg);
-                    // Sessions are per caller: a session id guessed or reused by someone else opens
-                    // that someone's own, empty history rather than the other person's.
-                    sessionId = rawSession === undefined || rawSession === null || rawSession === ''
-                        ? undefined : String(rawSession);
-                    // Behind a dispatcher the payload may be a task or a Join's answers: its session goes along.
-                    if (!sessionId && msg.dispatch && typeof msg.dispatch.session === 'string' && msg.dispatch.session) {
-                        sessionId = msg.dispatch.session;
-                    }
-                    // A delegated task stands on its own: no history, and nothing written.
-                    memoryKey = sessionId && role !== 'task' ? ((claims && claims.sub) || 'anonymous') + ':' + sessionId : undefined;
-                }
+                // A summary's turn is the question that was asked, not the specialists' answers.
+                const input = lateApproval ? lateApproval.pending.input : role === 'summary' ? joinedInput(msg.dispatch.question, msg.payload)
+                    : inputText(RED.util.evaluateNodeProperty(config.input || 'payload', config.inputType || 'msg', node, msg));
+                if (!input.trim()) throw new Error('The input is empty');
+                let history = conv && Array.isArray(conv.history) ? conv.history : [];
+                const loadedTools = conv && conv.tools && Array.isArray(conv.tools[node.id]) ? conv.tools[node.id] : [];
+                // A call can wait for the caller's next message only where Conversation Out keeps it.
+                const canPause = !!conv && conv.memory !== false;
+                if (conv && !Array.isArray(conv.notes)) conv.notes = [];
 
-                let state = sessions && memoryKey ? await sessions.loadState(memoryKey) : { messages: [], tools: [] };
-
-                // A call of this agent waiting in the session: this message approves it, cancels it, or
-                // finds it expired. Either way it is no longer waiting.
+                // A call of this agent waiting in the conversation: this message approves it, cancels
+                // it, or finds it expired. Either way it is no longer waiting.
                 let resume = null;
-                const waiting = sessions && memoryKey && role !== 'summary' ? await sessions.getPending(memoryKey) : null;
-                if (lateApproval && (!waiting || waiting.id !== msg.approval.id)) {
-                    node.warn('No call is waiting for approval ' + msg.approval.id + '.');
-                    return done();
-                }
-                if (waiting && waiting.agentId === node.id) {
-                    await sessions.clearPending(memoryKey);
+                if (lateApproval) {
+                    const waiting = lateApproval.pending;
+                    if (Date.now() > waiting.expiresAt) {
+                        node.warn('The approval came after the request had expired; the call was not made.');
+                        return done();
+                    }
+                    resume = { paused: waiting.paused, approved: lateApproval.approved };
+                    if (conv) { conv.pending = null; conv.input = waiting.input; }
+                } else if (conv && role !== 'summary' && conv.pending && conv.pending.agentId === node.id) {
+                    const waiting = conv.pending;
+                    conv.pending = null;
                     late.delete(waiting.id);
-                    const approved = lateApproval ? lateApproval.approved : approve.re.test(input);
-                    if (!waiting.expired && (approved || lateApproval)) {
-                        resume = { paused: waiting.paused, approved };
+                    if (!waiting.expired && approve.re.test(input)) {
+                        resume = { paused: waiting.paused, approved: true };
+                        // The turn is the question that asked for the call, not the "yes".
+                        conv.input = waiting.input;
                     } else {
-                        await sessions.append(memoryKey, state.messages, [{ role: 'user', content: waiting.input },
-                            { role: 'assistant', content: notMadeNote(waiting.calls, waiting.expired ? 'expired' : 'declined') }]);
-                        if (lateApproval) {
-                            node.warn('The approval came after the request had expired; the call was not made.');
-                            return done();
-                        }
-                        state = await sessions.loadState(memoryKey);
+                        const note = [{ role: 'user', content: waiting.input },
+                            { role: 'assistant', content: notMadeNote(waiting.calls, waiting.expired ? 'expired' : 'declined') }];
+                        conv.notes.push(...note);
+                        history = history.concat(note);
                     }
                 }
-                const history = state.messages;
 
                 const { result, toolset, searchActive, pending } = await converse({
-                    msg, send, input, history, claims, correlationId, sessionId, memoryKey, role, outer,
-                    resume, signal: ctrl.signal, timer, loadedTools: state.tools
+                    msg, send, input, history, claims, correlationId, conversationId, canPause, role, outer,
+                    resume, signal: ctrl.signal, timer, loadedTools
                 });
 
                 const info = {
-                    name, model: model.model, sessionId,
+                    id: node.id, name, model: model.model, sessionId: conversationId,
                     modelCalls: result.modelCalls, toolCalls: result.toolCalls, usage: result.usage,
                     warnings: toolset.warnings,
                     toolSearch: { active: searchActive, offered: toolset.definitions.length, loaded: result.loadedTools },
                     ...(role ? { dispatch: role } : {}),
-                    ...(resume ? { resumed: { id: msg.approval ? msg.approval.id : undefined, approved: resume.approved } } : {})
+                    ...(resume ? { resumed: { id: lateApproval ? lateApproval.pending.id : undefined, approved: resume.approved } } : {})
                 };
                 if (pending) {
-                    // Nothing is written until the turn is done: the request is the answer for now.
+                    // Conversation Out keeps the call; the request is the answer for now.
+                    conv.pending = pending;
                     msg.payload = (result.paused.text ? result.paused.text.trim() + '\n\n' : '') + pending.text;
                     msg.agent = Object.assign(info, { pending: { id: pending.id, expiresAt: pending.expiresAt },
                         durationMs: Date.now() - started });
@@ -364,19 +350,8 @@ module.exports = function (RED) {
                     return done();
                 }
 
-                if (sessions && memoryKey) {
-                    const turn = role === 'summary' && result.newMessages[0] && result.newMessages[0].role === 'user'
-                        ? [{ role: 'user', content: msg.dispatch.question }].concat(result.newMessages.slice(1))
-                        : result.newMessages;
-                    await sessions.append(memoryKey, history, turn, result.loadedTools);
-                }
-
                 msg.payload = result.text;
-                if (lateApproval) {
-                    // A new message for the flow, not the approval answer: it has no caller waiting.
-                    delete msg.approval;
-                    msg.sessionId = sessionId;
-                }
+                if (lateApproval) delete msg.approval;
                 msg.agent = Object.assign(info, { stepLimitReached: result.stepLimitReached, durationMs: Date.now() - started });
                 send([msg, null, null, null]);
                 node.status({ fill: 'green', shape: 'dot', text: ((Date.now() - started) / 1000).toFixed(1) + ' s, '
@@ -391,7 +366,7 @@ module.exports = function (RED) {
                     // Answered on the output, so an MCP caller hears the reason instead of a timeout.
                     node.warn(reason);
                     msg.payload = 'The agent could not answer: ' + reason;
-                    msg.agent = { name, sessionId, error: reason, durationMs: Date.now() - started };
+                    msg.agent = { id: node.id, name, sessionId: conversationId, error: reason, durationMs: Date.now() - started };
                     send([msg, null, null, null]);
                     done();
                 }
@@ -406,7 +381,6 @@ module.exports = function (RED) {
         node.on('close', function () {
             for (const c of running) c.abort(new Error('Node-RED is stopping the agent'));
             running.clear();
-            if (pruneTimer) clearInterval(pruneTimer);
         });
     }
 

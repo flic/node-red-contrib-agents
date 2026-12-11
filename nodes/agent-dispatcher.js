@@ -1,12 +1,16 @@
 'use strict';
-// The dispatcher: a switch whose rules are a model's choice. Output 1 is its own answer; every
-// route has an output of its own, wired to the agent that handles it. The message itself goes on
-// to that agent, carrying what it needs (msg.dispatch), and the agent's answer goes on in the flow.
-//   handoff:  the same msg on one route's output; the specialist answers the question itself.
+// The dispatcher: a switch whose rules are a model's choice. It only routes; it never answers.
+// Output 1 is "other" — the question as asked, for whatever answers the rest (a general agent), as a
+// switch node's "otherwise" — and every route has an output of its own, wired to the agent that
+// handles it. The message itself goes on, carrying what it needs (msg.dispatch), and the agent's
+// answer goes on in the flow.
+//   handoff:  the same msg on one route's output (or on "other"); the agent answers the question.
 //   delegate: one copy per task, with msg.parts as a split node sets them, so a Join (automatic
 //             mode) collects the answers into { route: answer } for an agent that sums them up.
-// The conversation lives in the shared memory (lib/context-store.js), so whoever answers writes
-// the turn and the dispatcher sees it at the next question.
+// When routing fails (a timeout, a model error, a choice that names no route) the question goes to
+// "other" with a warning: the general agent answering beats an error. The conversation comes with
+// the message from Conversation In (msg.conversation): the dispatcher reads its history to route a
+// follow-up question, and Conversation Out writes the turn, whoever answered.
 //
 // A call waiting for approval in the conversation (nodes/agent.js) belongs to the agent that asked:
 // a message that approves it goes straight to that agent's route, without asking the model; any
@@ -14,9 +18,7 @@
 
 const crypto = require('node:crypto');
 const { routingTools, routingPrompt, decide } = require('../lib/dispatch');
-const { createSessionStore } = require('../lib/memory');
 const { buildSystemPrompt } = require('../lib/template');
-const { contextStore, SHARED_PREFIX } = require('../lib/context-store');
 const { inputText } = require('./agent');
 const { approvePattern, notMadeNote } = require('../lib/confirm');
 const { wiredNodes } = require('../lib/wiring');
@@ -28,15 +30,8 @@ module.exports = function (RED) {
         const model = RED.nodes.getNode(config.model);
         const name = config.name || 'dispatcher';
         const timeoutMs = (Number(config.timeout) || 60) * 1000;
-        const routing = routingTools(config.routes || [], config.mode);
+        const routing = routingTools(config.routes || [], config.mode, config.other);
         const outputs = 1 + (config.routes || []).length;
-        const sessions = config.memory === 'off' ? null
-            : createSessionStore(contextStore(node.context().global, config.memoryStore), {
-                mode: 'answers',
-                prefix: SHARED_PREFIX,
-                maxTurns: config.maxTurns === '' || config.maxTurns === undefined ? 20 : Number(config.maxTurns),
-                ttlMs: (config.ttlHours === '' || config.ttlHours === undefined ? 168 : Number(config.ttlHours)) * 3600 * 1000
-            });
 
         for (const s of routing.skipped) {
             node.warn('Route ' + (s.index + 1) + (s.name ? ' "' + s.name + '"' : '') + ' ' + s.reason + ' and is not offered to the model.');
@@ -58,46 +53,46 @@ module.exports = function (RED) {
             const correlationId = msg.correlationId || msg._msgid;
             msg.correlationId = correlationId;
             const out = new Array(outputs).fill(null);
-            const answer = (text, extra) => {
-                msg.payload = text;
-                msg.agent = Object.assign({ name, durationMs: Date.now() - started }, extra);
+            const prior = (msg.dispatch && Array.isArray(msg.dispatch.chain)) ? msg.dispatch.chain : [];
+            const chain = prior.concat(node.id);
+            let sessionId;
+            // The question goes on, untouched, to the general agent on output 1.
+            const toOther = (info, reason) => {
+                msg.dispatch = { from: name, route: 'other', mode: 'handoff', chain, session: sessionId,
+                    agent: Object.assign({ name, sessionId, usage: {}, durationMs: Date.now() - started }, info,
+                        { routedTo: ['other'], mode: 'handoff' }, reason ? { fallback: reason } : {}) };
                 out[0] = msg;
                 send(out);
+                node.status(reason ? { fill: 'yellow', shape: 'dot', text: '→ other (' + reason.slice(0, 30) + ')' }
+                    : { fill: 'green', shape: 'dot', text: '→ other' });
             };
 
-            const prior = (msg.dispatch && Array.isArray(msg.dispatch.chain)) ? msg.dispatch.chain : [];
             if (prior.includes(node.id)) {
-                answer('Refused: dispatcher "' + name + '" is already part of this call chain and would route to itself.',
-                    { error: 'cycle' });
-                return done();
+                node.status({ fill: 'red', shape: 'dot', text: 'routes to itself' });
+                return done(new Error('Dispatcher "' + name + '" is already part of this call chain and would route to itself.'));
             }
 
             const ctrl = new AbortController();
             const timer = setTimeout(() => ctrl.abort(new Error('The dispatcher timed out after ' + timeoutMs / 1000 + ' s')), timeoutMs);
             running.add(ctrl);
             node.status({ fill: 'blue', shape: 'dot', text: 'routing' });
-            let sessionId;
             try {
                 if (!model) throw new Error('No model configured');
                 const input = inputText(RED.util.evaluateNodeProperty(config.input || 'payload', config.inputType || 'msg', node, msg));
                 if (!input.trim()) throw new Error('The input is empty');
-                const rawSession = config.sessionType === 'none' ? undefined
-                    : RED.util.evaluateNodeProperty(config.session || 'sessionId', config.sessionType || 'msg', node, msg);
-                sessionId = rawSession === undefined || rawSession === null || rawSession === '' ? undefined : String(rawSession);
-                const memoryKey = sessionId ? ((claims && claims.sub) || 'anonymous') + ':' + sessionId : undefined;
-                let history = sessions && memoryKey ? await sessions.load(memoryKey) : [];
-                const chain = prior.concat(node.id);
-                // The agents' Session property may read from a payload a task or a Join replaces.
+                const conv = msg.conversation && typeof msg.conversation === 'object' ? msg.conversation : null;
+                sessionId = conv ? conv.id : undefined;
+                let history = conv && Array.isArray(conv.history) ? conv.history : [];
                 const session = sessionId;
 
-                const waiting = sessions && memoryKey ? await sessions.getPending(memoryKey) : null;
+                const waiting = conv && conv.pending && typeof conv.pending === 'object' ? conv.pending : null;
                 if (waiting && waiting.agentId !== node.id) {
                     if (!waiting.expired && approvePattern(waiting.approveWith).re.test(input)) {
                         const route = routing.offered.find(r => wiredNodes(RED, node, r.output).some(n => n.id === waiting.agentId));
                         const info = { name, sessionId, usage: {}, durationMs: Date.now() - started, approval: waiting.id };
                         if (!route) {
-                            answer('The call waiting for approval belongs to "' + waiting.agent + '", which no route of this dispatcher reaches.',
-                                Object.assign(info, { routedTo: [], mode: 'refused' }));
+                            node.warn('The call waiting for approval belongs to "' + waiting.agent + '", which no route of this dispatcher reaches.');
+                            toOther(info, 'approval for an agent no route reaches');
                         } else {
                             msg.dispatch = { from: name, route: route.name, mode: 'handoff', chain, session,
                                 agent: Object.assign(info, { routedTo: [route.name], mode: 'handoff' }) };
@@ -107,10 +102,12 @@ module.exports = function (RED) {
                         }
                         return done();
                     }
-                    await sessions.clearPending(memoryKey);
-                    await sessions.append(memoryKey, history, [{ role: 'user', content: waiting.input },
-                        { role: 'assistant', content: notMadeNote(waiting.calls, waiting.expired ? 'expired' : 'declined') }]);
-                    history = await sessions.load(memoryKey);
+                    // Any other message cancels the waiting call: Conversation Out writes the note.
+                    const note = [{ role: 'user', content: waiting.input },
+                        { role: 'assistant', content: notMadeNote(waiting.calls, waiting.expired ? 'expired' : 'declined') }];
+                    conv.pending = null;
+                    conv.notes = (Array.isArray(conv.notes) ? conv.notes : []).concat(note);
+                    history = history.concat(note);
                 }
 
                 const system = buildSystemPrompt(config.instructions || '', {
@@ -120,7 +117,7 @@ module.exports = function (RED) {
                 const res = await model.chat({
                     messages,
                     tools: routing.tools.length ? routing.tools : undefined,
-                    toolChoice: routing.tools.length ? 'auto' : undefined,
+                    toolChoice: 'required',
                     user: claims && claims.sub,
                     metadata: { agent: name, correlation_id: String(correlationId || ''),
                         ...(claims && claims.client_id ? { client: String(claims.client_id) } : {}) },
@@ -129,14 +126,9 @@ module.exports = function (RED) {
                 const decision = decide(res.message || {}, routing);
                 const info = { name, model: model.model, sessionId, usage: res.usage || {}, durationMs: Date.now() - started };
 
-                if (decision.kind === 'answer' || decision.kind === 'refused') {
-                    const text = decision.kind === 'answer' ? decision.text : 'The dispatcher could not route the question: ' + decision.reason;
-                    if (decision.kind === 'refused') node.warn(decision.reason);
-                    if (sessions && memoryKey && decision.kind === 'answer') {
-                        await sessions.append(memoryKey, history, [{ role: 'user', content: input }, { role: 'assistant', content: text }]);
-                    }
-                    answer(text, Object.assign(info, { routedTo: [], mode: decision.kind }));
-                    node.status({ fill: 'green', shape: 'dot', text: 'answered itself' });
+                if (decision.kind === 'other') {
+                    if (decision.reason) node.warn(decision.reason + ' The question goes to "other".');
+                    toOther(info, decision.reason);
                 } else if (decision.kind === 'handoff') {
                     // The specialist answers the question as asked and writes the turn.
                     msg.dispatch = { from: name, route: decision.route.name, mode: 'handoff', chain, session,
@@ -165,12 +157,12 @@ module.exports = function (RED) {
                 done();
             } catch (e) {
                 const reason = ctrl.signal.aborted && ctrl.signal.reason ? ctrl.signal.reason.message : e.message;
-                node.status({ fill: 'red', shape: 'dot', text: reason.slice(0, 40) });
                 if (config.onError === 'catch') {
+                    node.status({ fill: 'red', shape: 'dot', text: reason.slice(0, 40) });
                     done(new Error(reason));
                 } else {
-                    node.warn(reason);
-                    answer('The dispatcher could not answer: ' + reason, { sessionId, error: reason });
+                    node.warn(reason + ' The question goes to "other".');
+                    toOther({ error: reason }, reason);
                     done();
                 }
             } finally {

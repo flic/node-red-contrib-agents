@@ -56,8 +56,8 @@
                 "mcp_tool_call"
             ]
         },
-        "x": 620,
-        "y": 180,
+        "x": 660,
+        "y": 220,
         "wires": []
     },
     {
@@ -74,11 +74,11 @@
         "exposeClaims": true,
         "requiredValue": "",
         "topic": "",
-        "x": 150,
+        "x": 90,
         "y": 100,
         "wires": [
             [
-                "ex_agent"
+                "ex_cin"
             ]
         ]
     },
@@ -91,22 +91,16 @@
         "instructions": "You are the platform agent. You answer about the containers, images and updates on the servers. Answer briefly and concretely.\n\n- Fetch fresh data. Do not guess.\n- Ask narrowly: filter by status and limit, never list everything unfiltered.\n\n## Tools\nThe tools are reached through two: search with mcp_tool_search (describe what you need, or give the tool names) and call with mcp_tool_call, using the name the search returned and its arguments. Search for several tools at once when you know which you need.",
         "input": "payload",
         "inputType": "msg",
-        "session": "payload.session",
-        "sessionType": "msg",
-        "memory": "answers",
-        "maxTurns": "20",
-        "ttlHours": "168",
-        "memoryStore": "",
         "maxSteps": "10",
         "timeout": "120",
         "capChars": "40000",
         "prefixTime": true,
         "onError": "output",
-        "x": 380,
+        "x": 440,
         "y": 100,
         "wires": [
             [
-                "ex_out"
+                "ex_cout"
             ],
             [
                 "ex_progress"
@@ -122,8 +116,8 @@
         "z": "ex_tab",
         "name": "",
         "mcpServer": "ex_srv",
-        "x": 600,
-        "y": 80,
+        "x": 820,
+        "y": 100,
         "wires": []
     },
     {
@@ -135,8 +129,59 @@
         "tosidebar": true,
         "complete": "payload",
         "targetType": "msg",
-        "x": 600,
-        "y": 140,
+        "x": 660,
+        "y": 160,
         "wires": []
+    },
+    {
+        "id": "ex_conv",
+        "type": "ftb-agent-conversation",
+        "name": "MCP callers",
+        "memory": true,
+        "memoryStore": "",
+        "maxTurns": "20",
+        "ttlHours": "168",
+        "idleMinutes": "0",
+        "dayBoundary": false,
+        "resetWith": "",
+        "batchMs": "0",
+        "timeout": "330",
+        "protocol": false,
+        "protocolText": "",
+        "language": "en"
+    },
+    {
+        "id": "ex_cin",
+        "type": "ftb-agent-conversation-in",
+        "z": "ex_tab",
+        "name": "",
+        "conversation": "ex_conv",
+        "text": "payload.question",
+        "textType": "msg",
+        "thread": "payload.session",
+        "threadType": "msg",
+        "instruction": "",
+        "x": 260,
+        "y": 100,
+        "wires": [
+            [
+                "ex_agent"
+            ],
+            []
+        ]
+    },
+    {
+        "id": "ex_cout",
+        "type": "ftb-agent-conversation-out",
+        "z": "ex_tab",
+        "name": "",
+        "conversation": "ex_conv",
+        "x": 640,
+        "y": 100,
+        "wires": [
+            [
+                "ex_out"
+            ]
+        ]
     }
 ]

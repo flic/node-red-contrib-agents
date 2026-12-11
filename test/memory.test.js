@@ -30,10 +30,18 @@ describe('lib/memory', function () {
         assert.deepStrictEqual(repair(m), [u('1'), a('thinking'), u('2'), call('c2'), res('c2'), a('ok')]);
     });
 
-    it('keeps questions and final answers only, unless full', function () {
-        const turn = [u('q'), call('c'), res('c'), a('answer')];
-        assert.deepStrictEqual(keep(turn, 'answers'), [u('q'), a('answer')]);
-        assert.deepStrictEqual(keep(turn, 'full'), turn);
+    it('keeps questions and final answers only', function () {
+        assert.deepStrictEqual(keep([u('q'), call('c'), res('c'), a('answer')]), [u('q'), a('answer')]);
+    });
+
+    it('keeps the loaded tools per agent, merged across turns, and drops the list from before 0.9.0', async function () {
+        const store = memStore();
+        const s = createSessionStore(store, {});
+        store.data.set('session:x', { updated: Date.now(), messages: [u('q'), a('a')], tools: ['old'] });
+        assert.deepStrictEqual((await s.loadState('x')).tools, {});
+        await s.append('x', await s.load('x'), [u('2'), a('2')], { arc: ['list_containers', 'list_containers'] });
+        await s.append('x', await s.load('x'), [u('3'), a('3')], { nr: ['get_flows'], other: [] });
+        assert.deepStrictEqual((await s.loadState('x')).tools, { arc: ['list_containers'], nr: ['get_flows'] });
     });
 
     it('stores per session, windows on save, and forgets after the TTL', async function () {

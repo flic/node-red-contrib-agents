@@ -4,7 +4,8 @@ LLM agents as Node-RED nodes. An agent node takes a question, runs the model →
 until the model answers, and sends the answer on. The agent's third output is wired to what it may
 use: **MCP Client** nodes — remote MCP servers, or the MCP servers deployed in the same Node-RED,
 each with a list of approved tools — and **Skill** nodes, instructions the model loads when a task
-needs them. Session memory is kept in the context store.
+needs them. **Conversation In** and **Conversation Out** around them make a source a conversation:
+one turn at a time per thread, sessions, and memory in the context store.
 
 The package has no runtime dependencies. There are no vendor SDKs and no LangChain: the model
 endpoint is any OpenAI-compatible `chat/completions` endpoint. LiteLLM is the intended one, since it
@@ -46,8 +47,16 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   agents wired to its input. The model sees the name and *Use when*, and loads the instructions with
   the tool `load_skill` when a task matches.
 - **Dispatcher** (`ftb-agent-dispatcher`): a switch whose choice a model makes — one output per
-  route, wired to the agent that handles it, and output 1 for the dispatcher's own answer (below).
-- **LLM-Agent** (`ftb-agent`): instructions, limits and memory.
+  route, wired to the agent that handles it, and output 1 for *other*, the switch node's
+  *otherwise* (below). It routes and never answers.
+- **Conversation** (`ftb-agent-conversation`, config): one conversation layer per source — MCP
+  callers, a chat channel — with its memory, sessions, batching and reply protocol (below).
+- **Conversation In** (`ftb-agent-conversation-in`): a message becomes a turn, with the session's
+  history in `msg.conversation` and the channel's instruction in `msg.context`. Output 2 tells the
+  channel when a turn starts (typing) and ends without an answer, and when it was reset.
+- **Conversation Out** (`ftb-agent-conversation-out`): the answer to a turn — writes it once,
+  whoever answered, and lets the thread's next turn go.
+- **LLM-Agent** (`ftb-agent`): instructions and limits. It keeps no memory of its own.
   - Output 1 is the answer, with the incoming message passed through.
   - Output 2 sends one progress message per tool call, without arguments.
   - Output 3, *tools & skills*, is never sent on. Wire it to MCP Client and Skill nodes.
@@ -76,7 +85,9 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
      - parameters `{ "question": string, "session": string }`;
      - *Expose claims* on;
      - a timeout longer than the agent's.
-   - **Agent:** Input `msg.payload` and Session `msg.payload.session`.
+   - **Conversation In:** Text `msg.payload.question`, Thread `msg.payload.session`, and a new
+     Conversation (batch 0, no new sessions).
+   - **Agent**, then **Conversation Out** with the same Conversation.
    - **MCP Out.**
 
 [`examples/agent-as-mcp-tool.json`](examples/agent-as-mcp-tool.json) has this flow.
@@ -105,8 +116,9 @@ list was over 200 000 tokens when we measured it. A round on haven with twenty p
 - The node fills the placeholders at the start of each run. This is not Node-RED's Mustache, and
   `msg` properties are not available.
 - Placeholders: `{{now}}` (`2026-12-07 14:05`), `{{date}}`, `{{time}}`, `{{weekday}}`,
-  `{{timezone}}`, `{{user}}` (the caller's `sub`) and `{{context}}` (`msg.context`, for knowledge a
-  flow looks up first). An unknown placeholder is left as written.
+  `{{timezone}}`, `{{user}}` (the caller's `sub`) and `{{context}}` (`msg.context`: a channel's
+  instruction from Conversation In, or knowledge a flow looks up first). Instructions without
+  `{{context}}` get the context after them. An unknown placeholder is left as written.
 - Times come from the server clock in the system time zone (`TZ`).
 - *Prefix the current time* (on by default) puts one line ahead of the instructions:
   `Current time: Monday 2026-12-07 14:05 (Europe/Stockholm).` Switch it off when the instructions
@@ -116,7 +128,7 @@ list was over 200 000 tokens when we measured it. A round on haven with twenty p
 - `sub` goes to the model endpoint as `user`;
 - `sub` fills `{{user}}`;
 - the claims are passed to local tools;
-- memory is kept per `sub`.
+- Conversation In keeps memory per `sub`.
 
 **Correlation.** `msg.correlationId` (or `_msgid`) follows the run into the model call's metadata and
 onto the output.
@@ -208,22 +220,50 @@ HTTP route, and this path enters behind that route, just as MCP Call does. The a
 decides what an agent may reach. The caller's `msg.jwtClaims` are passed to the tool, so a flow
 behind MCP In with *Expose claims* sees who asked.
 
-### Memory
+### Conversation and memory
 
-- **Session** names the conversation. Without a session, every message starts a new one.
-- Memory is kept per caller: the key is the caller's `sub` plus the session id. A caller who reuses
-  someone else's session id gets their own, empty history.
-- Two modes:
-  - *Questions and answers* (default) keeps the conversation without tool results, which keeps the
-    prompt small.
-  - *Full* keeps tool calls and results as well.
-- **Turns kept** limits the window, and **Forget after** removes sessions nobody has used.
-- History broken by a crash in the middle of a turn is repaired before the next call. A tool call
-  without a result would otherwise make the provider refuse the history.
-- The memory lives in the node's context, in the store chosen from the list (the stores in
-  `contextStorage` in settings.js), under `session:<sub>:<session>`. It shows in the editor's
-  Context sidebar like any node context. Use a persistent store (`localfilesystem`) if memory
-  should survive a restart.
+Agents and dispatchers keep no memory. **Conversation In** before them and **Conversation Out**
+after them make a source a conversation, with the **Conversation** config node they share:
+
+```
+                        ┌─ typing, reset ─────────────────────────────────▶ channel out
+source ─▶ [Conversation In] ─▶ [Dispatcher] ─▶ [agents] ─▶ [Conversation Out] ─▶ channel out / MCP Out
+```
+
+- **Thread** says what belongs together: `payload.session` from MCP In, a chat's id.
+- **One turn at a time per thread.** While an agent works on a turn, new messages wait for the next
+  one, so two runs never write the same conversation at once. Conversation Out ends the turn, or
+  *Turn timeout* (330 s) does.
+- **Batch** (ms): lines that come within the window of each other are one turn. 0 for MCP callers,
+  where every call needs its own answer.
+- **New session** after silence and at the day's change, if set; without either a thread is one
+  session. *Reset with* (`^/nystart$`, say) starts over, memory and all.
+- **Memory**: questions and final answers, per caller (`jwtClaims.sub`) and session, in global
+  context under `ftb-agents:conversation:<sub>:<session>` in the chosen store — the key shared
+  memory used before 0.9.0, so those conversations go on. The turn leaves Conversation In with the
+  history in `msg.conversation`; dispatchers and agents read it, and Conversation Out writes the
+  turn once, whoever answered: an agent, a specialist after a handoff, the agent that sums up after
+  a Join. Also kept: the tools tool search loaded, per agent, and a call waiting for approval.
+  **Turns kept** limits the window, **Forget after** removes sessions nobody has used, and history
+  broken by a crash in the middle of a turn is repaired. Use a persistent store
+  (`localfilesystem`). Memory can be off, for an agent outside Node-RED with a memory of its own.
+- **Instruction** (on Conversation In): what the agent should know about the channel — plain text,
+  short answers — in `msg.context` with every turn.
+- **Notes**: a message with `topic` `note` starts no turn. Its text was sent to the person without
+  the agent (a notification), and goes in front of the thread's next turn, so the agent can answer
+  "what?".
+- **Reply protocol**, for a chat with reactions: the instruction goes to the agent with every turn,
+  and Conversation Out turns a leading `[react: 👍]` into `msg.reaction = { emoji }` and `SILENT` into
+  an empty payload, for the channel's out node.
+
+**Agents shared by several sources** (MCP callers and a chat, say) answer into one wire, but each
+Conversation Out closes the turns of its own Conversation only. Put a Switch in front of the
+Conversation Outs on a field that tells the sources apart (`msg.spectrum` for iMessage, for example).
+An answer that reaches the wrong Conversation Out does not close its turn, and the thread then waits
+for *Turn timeout*.
+
+**Without Conversation In** an agent runs without history: a scheduled flow can call it directly,
+and a call that needs confirmation is refused unless output 4 is wired (below).
 
 ### Confirmation before a call
 
@@ -241,16 +281,19 @@ MCP Client is never called on the model's word alone:
    buttons, a dashboard, or two inject nodes can answer. The run's timeout is paused meanwhile.
    Approved, the call is made and the caller gets the answer as usual.
 4. **In the conversation:** otherwise, or when nobody answered in time, the agent answers with the
-   request and keeps the call in the session for *Valid for* (15 min). The caller's next message
-   decides: one that matches *Approve with* (`ja`, `yes`, `ok`, `kör`, `godkänn`, … at the start)
-   makes exactly the calls that were shown, anything else cancels them — and is answered as a new
+   request and puts the call in `msg.conversation`, where Conversation Out keeps it, for *Valid for*
+   (15 min). The caller's next message
+   decides: one that matches *Approve with* (`ja`, `yes`, `ok`, `kör`, `godkänn`, … or 👍, with any
+   skin tone, at the start) makes exactly the calls that were shown, anything else cancels them — and is answered as a new
    message. Only the same caller in the same session reaches the waiting call.
 
 The model goes on after the call with its result, or with "Not approved by the user". Calls waiting
-in one round are approved together. A delegated task, and an agent with neither a session nor
+in one round are approved together. A delegated task, and an agent with neither a conversation nor
 output 4 wired, refuse such calls, since nobody could approve them; the model is told to say what it
-would have done. Behind a Dispatcher with shared memory, an approving message goes straight to the
-agent that asked, without a model call; any other message cancels the waiting call.
+would have done. Behind a Dispatcher, an approving message goes straight to the agent that asked,
+without a model call; any other message cancels the waiting call. A flow that approves after the
+conversation answered gets the answer on output 1 with the message the question came with, so
+Conversation Out writes the turn and the channel gets it.
 
 The MCP Client suggests *confirm* for the tools that do not say they only read (`readOnlyHint`) —
 the first time, for a node saved before 0.7.0, and for tools the server adds later. Nothing changes
@@ -259,12 +302,13 @@ until the node is saved, and harmless writes can be left without it.
 ### Dispatcher: handoff and tasks
 
 A Dispatcher routes the message on, the Node-RED way: every route is an output, wired to an
-LLM-Agent, and the agent's answer goes on in the flow — to MCP Out, for example. A name and a
+LLM-Agent, and the agent's answer goes on in the flow — to MCP Out, for example. It only routes:
+what answers is always an agent, with tools, skills, progress and confirmation. A name and a
 description per route; the model chooses by the description, and a route without one is not
 offered (in a LibreChat lab, a target known only by name was routed wrongly).
 
 ```
-                       ┌─ 1 own answer ───────────────────────────────▶ MCP Out
+                       ┌─ 1 other ────▶ [General] ──────────────────────▶ MCP Out
 MCP In ─▶ [Dispatcher] ┼─ 2 Docker ───▶ [Docker]   ─┬──────────────────▶ MCP Out
                        └─ 3 Node-RED ─▶ [Node-RED] ─┤   handoff
                                                      └─▶ [join] ─▶ [sum up] ─▶ MCP Out
@@ -281,15 +325,19 @@ MCP In ─▶ [Dispatcher] ┼─ 2 Docker ───▶ [Docker]   ─┬──�
   becomes a handoff, so that the specialist gets the question and the conversation and the answer
   skips the Join and the summing up (`msg.dispatch.agent.fromTask`). In *several specialists* a
   single task stays a task, because that flow may have no path for a handoff answer.
-- Without either, the dispatcher answers itself on output 1.
-- `msg.dispatch` carries `{ from, route, mode, question?, chain, session, agent }`; an agent whose
-  Session property finds nothing (the payload is now a task, or a Join's answers) uses `session`. A message that comes
+- **Other**: when no specialist is needed, the model chooses *other* and the same message leaves
+  on output 1, untouched, for a general agent. The *Other* field describes what that agent handles.
+  The model must call a tool (`tool_choice: required`), so the routing call writes no answer and
+  stays short: 1.0–1.6 s for a handoff on haven. A question for other costs that second on top of
+  the general agent's answer (3.8–5.6 s in all, against 2.8–5.4 s when 0.7 answered itself).
+- **When routing fails** (a timeout, a model error, a choice that names no route) the question goes
+  to other with a warning and `msg.dispatch.agent.fallback`, unless *On error* raises it to Catch:
+  the general agent answering beats an error. A message already in `chain` is always an error.
+- `msg.dispatch` carries `{ from, route, mode, question?, chain, session, agent }`, `session` being
+  the conversation's id. A message that comes
   back to a dispatcher or agent already in `chain` is refused.
-- **Memory: shared conversation.** The agents behind a dispatcher should use memory scope *shared
-  conversation* (global context, `ftb-agents:conversation:<sub>:<session>`), and read the same
-  Session property. Whoever answers writes the turn — the dispatcher, the specialist after a
-  handoff, or the summing-up agent — so a follow-up reaches the dispatcher with the last answer in
-  its history, and is routed afresh. Shared memory keeps questions and answers only.
+- **Memory:** put Conversation In before the dispatcher and Conversation Out after every agent
+  that answers. The dispatcher reads the history to route a follow-up afresh, and writes nothing.
 - Agents behind a Join should answer errors on output 1 (the default): one that raises to Catch
   instead leaves the Join waiting.
 
@@ -312,8 +360,9 @@ MCP In ─▶ [Dispatcher] ┼─ 2 Docker ───▶ [Docker]   ─┬──�
 
 ## Caveats
 
-- Two messages with the same session at the same time both read the same history, and the one that
-  finishes last wins.
+- The lock is Conversation In's: two messages that reach an agent some other way — without a
+  thread, or past Conversation In — are not held back.
+- A flow's late approval waits in memory, and is lost on restart.
 
 ## Development
 

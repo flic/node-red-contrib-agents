@@ -1,0 +1,150 @@
+<script type="text/html" data-template-name="ftb-agent-conversation">
+    <div class="form-row">
+        <label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-config-input-name" placeholder="conversation">
+    </div>
+
+    <div class="form-row">
+        <label for="node-config-input-memory" style="width:auto;"><i class="fa fa-history"></i> Memory</label>
+        <input type="checkbox" id="node-config-input-memory" style="display:inline-block; width:auto; vertical-align:top; margin-left:12px;">
+        <label for="node-config-input-memory" style="width:auto;">questions and answers, per caller and session</label>
+    </div>
+    <div class="form-row ftb-conv-memory">
+        <label for="node-config-input-memoryStore">&nbsp;&nbsp;Context store</label>
+        <select id="node-config-input-memoryStore" style="width:70%"></select>
+    </div>
+    <div class="form-row ftb-conv-memory">
+        <label for="node-config-input-maxTurns">&nbsp;&nbsp;Turns kept</label>
+        <input type="text" id="node-config-input-maxTurns" style="width:60px">
+        <label for="node-config-input-ttlHours" style="width:auto; margin-left:12px;">Forget after (h)</label>
+        <input type="text" id="node-config-input-ttlHours" style="width:60px">
+    </div>
+
+    <div class="form-row">
+        <label for="node-config-input-idleMinutes"><i class="fa fa-refresh"></i> New session</label>
+        <span>after</span>
+        <input type="text" id="node-config-input-idleMinutes" style="width:50px" placeholder="0">
+        <span>min of silence (0: never)</span>
+    </div>
+    <div class="form-row">
+        <label>&nbsp;</label>
+        <input type="checkbox" id="node-config-input-dayBoundary" style="display:inline-block; width:auto; vertical-align:top;">
+        <label for="node-config-input-dayBoundary" style="width:auto;">and when the day changes (the system's time zone)</label>
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-resetWith">&nbsp;&nbsp;Reset with</label>
+        <input type="text" id="node-config-input-resetWith" style="width:70%" placeholder="^/nystart$ (empty: nothing resets)">
+    </div>
+
+    <div class="form-row">
+        <label for="node-config-input-batchMs"><i class="fa fa-compress"></i> Batch</label>
+        <input type="text" id="node-config-input-batchMs" style="width:60px" placeholder="0">
+        <span>ms (0: every message is a turn)</span>
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-timeout"><i class="fa fa-clock-o"></i> Turn timeout</label>
+        <input type="text" id="node-config-input-timeout" style="width:60px">
+        <span>s</span>
+    </div>
+
+    <div class="form-row">
+        <label for="node-config-input-protocol" style="width:auto;"><i class="fa fa-smile-o"></i> Reply protocol</label>
+        <input type="checkbox" id="node-config-input-protocol" style="display:inline-block; width:auto; vertical-align:top; margin-left:12px;">
+        <label for="node-config-input-protocol" style="width:auto;">reactions and silence</label>
+    </div>
+    <div class="form-row ftb-conv-protocol">
+        <textarea id="node-config-input-protocolText" rows="5" style="width:100%; font-size:12px; resize:vertical;"
+            placeholder="the instruction for the agent; empty: the default in the language below"></textarea>
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-language"><i class="fa fa-language"></i> Language</label>
+        <select id="node-config-input-language" style="width:120px">
+            <option value="sv">svenska</option>
+            <option value="en">English</option>
+        </select>
+        <span style="font-size:12px; color:#888;">the built-in texts</span>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="ftb-agent-conversation">
+    <p>A conversation layer: what makes messages from one source — MCP callers, a chat channel — a
+    conversation with an agent. One per source, shared by the <strong>Conversation In</strong> nodes
+    that start its turns and the <strong>Conversation Out</strong> nodes that finish them.</p>
+
+    <h3>Per thread</h3>
+    <p>The thread is what Conversation In says belongs together: an MCP caller's session, a chat.</p>
+    <dl class="message-properties">
+        <dt>One turn at a time</dt>
+        <dd>While an agent works on a turn, new messages wait for the next one, so two runs never write
+        the same conversation at once. Conversation Out ends the turn, or <strong>Turn timeout</strong>
+        does (default 330 s).</dd>
+        <dt>Batch</dt>
+        <dd>Lines that come within the window of each other are one turn, joined by line breaks: "hey" —
+        "wait" — "actually, never mind" is one question, not three. 0 for MCP callers: every call is a
+        turn of its own, with its own answer.</dd>
+        <dt>New session</dt>
+        <dd>After silence and at the day's change, if set — a fresh session starts cheap, where a long
+        one gone cold is sent again in full. Without either, the thread is one session for as long as
+        the memory keeps it. <strong>Reset with</strong> (a regular expression, case ignored) starts
+        over: lines not yet sent, notes, the session and its memory go, and Conversation In says so on
+        its second output.</dd>
+    </dl>
+
+    <h3>Memory</h3>
+    <p>Questions and final answers, per caller (<code>jwtClaims.sub</code>, or <em>anonymous</em>) and
+    session, in global context under <code>ftb-agents:conversation:&lt;sub&gt;:&lt;session&gt;</code>
+    in the chosen <strong>Context store</strong> — the key agents with shared memory used before
+    0.9.0, so those conversations go on. A turn leaves Conversation In with the history; dispatchers
+    and agents read it, and Conversation Out writes the turn once, whoever answered. Also kept: the
+    tools tool search loaded, per agent, and a call waiting for approval. Use a persistent store
+    (<code>localfilesystem</code>) for memory that survives a restart. Off: the turns, sessions and
+    notes work as before, and nothing is remembered — for an agent outside Node-RED with a memory
+    of its own.</p>
+
+    <h3>Reply protocol</h3>
+    <p>For a chat channel that has reactions: the instruction goes to the agent with every turn (in
+    <code>msg.context</code>), and Conversation Out reads the answer back: a leading
+    <code>[react: 👍]</code> (or <code>[reagera: 👍]</code>) becomes <code>msg.reaction</code>, and an
+    answer that is only <code>SILENT</code> (or <code>TYST</code>) an empty <code>payload</code> — so the
+    agent need not answer every thumbs up. The text can be changed; empty is the default in the
+    chosen language.</p>
+</script>
+
+<script type="text/javascript">
+(function () {
+    RED.nodes.registerType('ftb-agent-conversation', {
+        category: 'config',
+        defaults: {
+            name:         { value: '' },
+            memory:       { value: true },
+            memoryStore:  { value: '' },
+            maxTurns:     { value: '20', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            ttlHours:     { value: '168', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            idleMinutes:  { value: '0', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            dayBoundary:  { value: false },
+            resetWith:    { value: '', validate: function (v) { try { new RegExp(v || '.'); return true; } catch (e) { return false; } } },
+            batchMs:      { value: '0', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            timeout:      { value: '330', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            protocol:     { value: false },
+            protocolText: { value: '' },
+            language:     { value: 'sv' }
+        },
+        label: function () { return this.name || 'Conversation'; },
+        oneditprepare: function () {
+            const node = this;
+            const toggle = () => {
+                $('.ftb-conv-memory').toggle($('#node-config-input-memory').is(':checked'));
+                $('.ftb-conv-protocol').toggle($('#node-config-input-protocol').is(':checked'));
+            };
+            $('#node-config-input-memory, #node-config-input-protocol').on('change', toggle);
+            toggle();
+            // The context stores from settings.js, as in the agents' other nodes.
+            const stores = (RED.settings.context && RED.settings.context.stores) || ['default'];
+            const storeSelect = $('#node-config-input-memoryStore');
+            stores.forEach(st => $('<option>').val(st).text(st).appendTo(storeSelect));
+            storeSelect.val(stores.includes(node.memoryStore) ? node.memoryStore
+                : ((RED.settings.context && RED.settings.context.default) || stores[0]));
+        }
+    });
+})();
+</script>

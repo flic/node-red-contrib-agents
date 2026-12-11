@@ -17,12 +17,17 @@
     </div>
     <div class="form-row" style="margin-bottom:4px;">
         <label><i class="fa fa-list"></i> Routes</label>
-        <span style="font-size:12px; color:#888;">one output each, after output 1 (the dispatcher's own answer)</span>
+        <span style="font-size:12px; color:#888;">one output each, after output 1 (other)</span>
     </div>
     <div class="form-row node-input-route-container-row">
         <ol id="node-input-route-container"></ol>
     </div>
     <input type="hidden" id="node-input-outputs">
+    <div class="form-row">
+        <label for="node-input-other"><i class="fa fa-share"></i> Other</label>
+        <textarea id="node-input-other" rows="2" style="width:70%; font-size:12px; resize:vertical;"
+            placeholder="General questions, explanations, arithmetic, writing help, and anything none of the specialists covers."></textarea>
+    </div>
 
     <div class="form-row" style="margin-bottom:4px;">
         <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
@@ -39,40 +44,24 @@
         <input type="hidden" id="node-input-inputType">
     </div>
     <div class="form-row">
-        <label for="node-input-session"><i class="fa fa-comments-o"></i> Session</label>
-        <input type="text" id="node-input-session" style="width:70%">
-        <input type="hidden" id="node-input-sessionType">
-    </div>
-    <div class="form-row">
-        <label for="node-input-memory"><i class="fa fa-history"></i> Memory</label>
-        <select id="node-input-memory" style="width:70%">
-            <option value="shared">shared conversation</option>
-            <option value="off">off</option>
-        </select>
-    </div>
-    <div class="form-row ftb-dispatcher-memory">
-        <label for="node-input-memoryStore">&nbsp;&nbsp;Context store</label>
-        <select id="node-input-memoryStore" style="width:70%"></select>
-    </div>
-    <div class="form-row ftb-dispatcher-memory">
-        <label for="node-input-maxTurns">&nbsp;&nbsp;Turns read</label>
-        <input type="text" id="node-input-maxTurns" style="width:60px">
-        <label for="node-input-timeout" style="width:auto; margin-left:12px;">Timeout (s)</label>
+        <label for="node-input-timeout"><i class="fa fa-clock-o"></i> Timeout (s)</label>
         <input type="text" id="node-input-timeout" style="width:60px">
     </div>
     <div class="form-row">
         <label for="node-input-onError"><i class="fa fa-exclamation-triangle"></i> On error</label>
         <select id="node-input-onError" style="width:70%">
-            <option value="output">answer with the reason on output 1</option>
+            <option value="output">send the question to other, with a warning</option>
             <option value="catch">raise to a Catch node</option>
         </select>
     </div>
 </script>
 
 <script type="text/html" data-help-name="ftb-agent-dispatcher">
-    <p>A switch whose choice a model makes. Output 1 is the dispatcher's own answer; every route has an
-    output of its own, wired to the LLM-Agent that handles it. The message goes on to that agent with
-    what it needs, and the agent's answer goes on in the flow — to MCP Out, for example.</p>
+    <p>A switch whose choice a model makes. It only routes, and never answers: every route has an
+    output of its own, wired to the LLM-Agent that handles it, and output 1 is <strong>other</strong> —
+    the switch node's <em>otherwise</em> — wired to a general agent that answers the rest. The message
+    goes on to that agent with what it needs, and the agent's answer goes on in the flow — to MCP Out,
+    for example.</p>
 
     <h3>Send to</h3>
     <dl class="message-properties">
@@ -91,7 +80,12 @@
         A single task becomes a handoff: the specialist gets the question and the conversation, and the
         answer skips the Join and the summing up (<code>msg.dispatch.agent.fromTask</code>).</dd>
     </dl>
-    <p>Without either, the model answers itself on output 1: general questions, explanations.</p>
+    <p>When no specialist is needed, the model chooses <strong>other</strong>: the same message leaves on
+    output 1, untouched. <strong>Other</strong> describes what that output handles; the model chooses by
+    it. The model must choose (tool choice <code>required</code>), so it writes no answer of its own.</p>
+    <p>When routing fails — a timeout, a model error, a choice that names no route — the question goes to
+    other with a warning (<code>msg.dispatch.agent.fallback</code>), unless <strong>On error</strong>
+    raises it to a Catch node. A message that has already passed the dispatcher is always an error.</p>
 
     <h3>Routes</h3>
     <p>A name and a description per route. The description is what the model chooses by — a route
@@ -103,16 +97,18 @@
         <dt>dispatch <span class="property-type">object</span></dt>
         <dd><code>{ from, route, mode, question?, chain, session, agent }</code>: who routed, where, the
         question a task belongs to, the dispatchers passed (a route back to one of them is refused),
-        and the dispatcher's own figures. <code>session</code> is the session it read: an agent whose Session property finds nothing (its payload is now a task, or a Join's answers) uses it. <code>_mcpCallId</code>, <code>jwtClaims</code> and the
-        session go along unchanged.</dd>
+        and the dispatcher's own figures. <code>session</code> is the conversation's id.
+        <code>_mcpCallId</code>, <code>jwtClaims</code>, <code>msg.conversation</code> and the channel's
+        fields go along unchanged.</dd>
     </dl>
 
     <h3>Memory</h3>
-    <p><strong>shared conversation</strong> reads the session that agents with memory scope
-    <em>shared conversation</em> write. Whoever answers writes the turn: the dispatcher when it answers
-    itself, the specialist after a handoff, the summing-up agent after a Join. A follow-up question
-    therefore sees the last answer, and is routed afresh. Give the agents the same
-    <strong>Session</strong> property.</p>
+    <p>The dispatcher keeps none. Put <strong>Conversation In</strong> before it and
+    <strong>Conversation Out</strong> after the agents: the turn comes with the session's history in
+    <code>msg.conversation</code>, which the dispatcher reads to route a follow-up question afresh,
+    and Conversation Out writes the turn, whoever answered. A call waiting for approval in the
+    conversation goes straight to its agent when the message approves it, without asking the model;
+    any other message cancels it.</p>
 </script>
 
 <script type="text/javascript">
@@ -126,15 +122,11 @@
             model:       { value: '', type: 'ftb-agent-model', required: true },
             mode:        { value: 'auto' },
             routes:      { value: [{ name: '', description: '' }] },
+            other:       { value: '' },
             instructions:{ value: '' },
             prefixTime:  { value: true },
             input:       { value: 'payload' },
             inputType:   { value: 'msg' },
-            session:     { value: 'sessionId' },
-            sessionType: { value: 'msg' },
-            memory:      { value: 'shared' },
-            memoryStore: { value: '' },
-            maxTurns:    { value: '20', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             timeout:     { value: '60', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             onError:     { value: 'output' },
             outputs:     { value: 2 }
@@ -142,7 +134,7 @@
         inputs: 1,
         outputs: 2,
         outputLabels: function (i) {
-            if (i === 0) return 'answer (the dispatcher\'s own)';
+            if (i === 0) return 'other';
             const r = (this.routes || [])[i - 1];
             return r ? (r.name || 'route ' + i) + (r.description ? '' : ' (no description: not offered)') : '';
         },
@@ -150,7 +142,7 @@
         label: function () { return this.name || 'Dispatcher'; },
         oneditprepare: function () {
             const node = this;
-            // Output 0 is the dispatcher's own answer and never moves; route i is output i + 1.
+            // Output 0 is other and never moves; route i is output i + 1.
             // The map tells the editor where each old output went, as the switch node does.
             const outputMap = $('#node-input-outputs').val('{}');
             const remap = () => {
@@ -189,17 +181,6 @@
 
             $('#node-input-input').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str'],
                 typeField: '#node-input-inputType' });
-            $('#node-input-session').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str',
-                { value: 'none', label: 'none', hasValue: false }], typeField: '#node-input-sessionType' });
-
-            const toggleMemory = () => $('.ftb-dispatcher-memory').toggle($('#node-input-memory').val() !== 'off');
-            $('#node-input-memory').on('change', toggleMemory);
-            toggleMemory();
-            const stores = (RED.settings.context && RED.settings.context.stores) || ['default'];
-            const storeSelect = $('#node-input-memoryStore');
-            stores.forEach(st => $('<option>').val(st).text(st).appendTo(storeSelect));
-            storeSelect.val(stores.includes(node.memoryStore) ? node.memoryStore
-                : ((RED.settings.context && RED.settings.context.default) || stores[0]));
         },
         oneditsave: function () {
             const node = this;
