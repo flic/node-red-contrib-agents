@@ -46,6 +46,9 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
 - **Skill** (`ftb-agent-skill`): a name, when to use it, and instructions in markdown, for the
   agents wired to its input. The model sees the name and *Use when*, and loads the instructions with
   the tool `load_skill` when a task matches.
+- **Knowledge** (`ftb-agent-knowledge`): text the agents wired to its input always have in the
+  system prompt — written in the node, or read from a flow or global variable that another flow
+  keeps up to date.
 - **Dispatcher** (`ftb-agent-dispatcher`): a switch whose choice a model makes — one output per
   route, wired to the agent that handles it, and output 1 for *other*, the switch node's
   *otherwise* (below). It routes and never answers.
@@ -59,7 +62,7 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
 - **LLM-Agent** (`ftb-agent`): instructions and limits. It keeps no memory of its own.
   - Output 1 is the answer, with the incoming message passed through.
   - Output 2 sends one progress message per tool call, without arguments.
-  - Output 3, *tools & skills*, is never sent on. Wire it to MCP Client and Skill nodes.
+  - Output 3, *tools & skills*, is never sent on. Wire it to MCP Client, Skill and Knowledge nodes.
   - Output 4, *approval*, sends a request for each call that waits for a person (below).
 
 ## Quick start: an agent behind LiteLLM's MCP gateway
@@ -194,6 +197,19 @@ and the model gets one tool, `load_skill`, that answers a skill's instructions. 
 then costs tokens only in the runs that need it. Two skills with the same name: the first is kept,
 with a warning. Placeholders are not filled in in a skill. Skills have no tools of their own yet;
 the agent's tools are the ones wired to it.
+
+**Knowledge.** A Knowledge node is what the agent should always know: the people it serves, the
+home, the platform. Where a skill is loaded when a task needs it, knowledge is in every system
+prompt, right after the agent's instructions under a heading with the node's name, before
+`msg.context` and the list of skills. The text is written in the node, or read from a **flow or
+global variable** (the flow variable of the node's own tab; in the context store chosen next to it)
+on every run, so a separate flow can keep it current — on a
+schedule, from a memory service — and a new value reaches the next run without a deploy. A string
+is used as it is, anything else as JSON. Text over *Max chars* (20000) is cut, an empty block is
+left out, and two nodes with the same name keep the first; all three with a warning. The node's
+status shows the length the last run got. The agent only reads knowledge: it is a view of
+knowledge kept elsewhere, not a notebook the model writes in. Use a persistent context store, so
+the knowledge is there after a restart before the flow that fills it has run.
 
 **Approved tools.** *Fetch tools* lists what the server offers, marked *read* or *write* where the
 server says (MCP's `readOnlyHint`, or what MCP In, MCP Admin and hal2 report). The first time, the
@@ -348,8 +364,9 @@ MCP In ─▶ [Dispatcher] ┼─ 2 Docker ───▶ [Docker]   ─┬──�
   to MCP Server and the A2A client here.
 - **An API Client** node that offers a REST API (OpenAPI operations) as tools. Until then, a tool
   built as a flow behind MCP In on a local MCP server does the job.
-- **Knowledge / RAG.** Use an MCP tool, such as a memory or search server, or look the knowledge up
-  in the flow and pass it as `msg.context`.
+- **RAG.** Knowledge that is too large for the prompt: use an MCP tool, such as a memory or search
+  server, or look it up in the flow and pass it as `msg.context`. Knowledge nodes hold what every
+  run needs.
 - **Approving some of the calls of a round** and not others, and MCP elicitation as a third way
   to ask.
 - **OAuth with a person's login** (authorization code) in MCP Client, for servers without

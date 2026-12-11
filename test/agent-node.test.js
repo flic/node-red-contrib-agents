@@ -10,6 +10,7 @@ const { EventEmitter } = require('node:events');
 const AGENT = path.join(__dirname, '..', 'nodes', 'agent.js');
 const AGENT_MCP = path.join(__dirname, '..', 'nodes', 'agent-mcp.js');
 const AGENT_SKILL = path.join(__dirname, '..', 'nodes', 'agent-skill.js');
+const AGENT_KNOWLEDGE = path.join(__dirname, '..', 'nodes', 'agent-knowledge.js');
 
 function getPath(obj, p) {
     return p.split('.').reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), obj);
@@ -26,6 +27,7 @@ function makeRED(nodes, configs) {
         keys: (store, cb) => setImmediate(() => cb(null, [...data.keys()]))
     });
     const globalData = new Map();
+    const flowData = new Map();
     return {
         types,
         events: new EventEmitter(),
@@ -40,7 +42,7 @@ function makeRED(nodes, configs) {
                 node.send = out => node.emit('sent', out);
                 node.context = () => {
                     if (!contexts.has(node.id)) contexts.set(node.id, new Map());
-                    return Object.assign(ctxOf(contexts.get(node.id)), { global: ctxOf(globalData) });
+                    return Object.assign(ctxOf(contexts.get(node.id)), { global: ctxOf(globalData), flow: ctxOf(flowData) });
                 };
             },
             registerType: (name, fn) => { types[name] = fn; },
@@ -48,15 +50,22 @@ function makeRED(nodes, configs) {
             eachNode: cb => { for (const c of configs || []) cb(c); }
         },
         util: {
-            evaluateNodeProperty: (value, type, node, msg) => {
-                if (type === 'msg') return getPath(msg, value);
-                if (type === 'str') return value;
-                return undefined;
+            // As Node-RED's: flow and global through the node's context, "#:(store)::key" naming the
+            // store, answered to the callback.
+            evaluateNodeProperty: (value, type, node, msg, cb) => {
+                if (type === 'flow' || type === 'global') {
+                    const m = /^#:\(([^)]*)\)::(.*)$/.exec(value);
+                    node.context()[type].get(m ? m[2] : value, m ? m[1] : undefined, cb);
+                    return;
+                }
+                const v = type === 'msg' ? getPath(msg, value) : (type === 'str' ? value : undefined);
+                return cb ? cb(null, v) : v;
             },
             cloneMessage: m => JSON.parse(JSON.stringify(m))
         },
         contexts,
-        globalData
+        globalData,
+        flowData
     };
 }
 
@@ -298,6 +307,45 @@ describe('ftb-agent node', function () {
         assert.deepStrictEqual(m.seen[0].tools[0].function.parameters.properties.name.enum, ['restart', 'logs']);
         assert.strictEqual(m.seen[1].messages.find(x => x.role === 'tool').content, '# Skill: restart\n\nStep 1: ask first.');
         assert.deepStrictEqual(msg.agent.warnings, ['Two skills are named "restart"; the agent gets the first one']);
+    });
+
+    it('puts wired knowledge after the instructions, reads flow and global variables on every run and leaves an empty one out', async function () {
+        const m = model(() => ({ role: 'assistant', content: 'ok' }));
+        const nodes = { model1: m };
+        const RED = red(nodes, [
+            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['k1', 'k2', 'k3', 'k5', 'k4']] },
+            { id: 'k1', type: 'ftb-agent-knowledge' }, { id: 'k2', type: 'ftb-agent-knowledge' },
+            { id: 'k3', type: 'ftb-agent-knowledge' }, { id: 'k4', type: 'ftb-agent-knowledge' },
+            { id: 'k5', type: 'ftb-agent-knowledge' }
+        ]);
+        delete require.cache[require.resolve(AGENT_KNOWLEDGE)];
+        require(AGENT_KNOWLEDGE)(RED);
+        for (const cfg of [
+            { id: 'k1', name: 'Family', source: 'text', text: '  Fredrik and Peggy.\n' },
+            { id: 'k2', name: 'Speakers', source: 'context', keyType: 'global', key: '#:(file)::knowledge.speakers' },
+            { id: 'k3', name: 'Empty', source: 'context', keyType: 'flow', key: 'knowledge.none' },
+            { id: 'k5', name: 'Rooms', source: 'context', keyType: 'flow', key: 'knowledge.rooms' },
+            { id: 'k4', name: 'Family', source: 'text', text: 'A duplicate.' }]) {
+            const n = new EventEmitter();
+            RED.types['ftb-agent-knowledge'].call(n, cfg);
+            nodes[cfg.id] = n;
+        }
+        RED.globalData.set('knowledge.speakers', 'Kitchen: Sonos Era 100.');
+        RED.flowData.set('knowledge.rooms', 'Kitchen, hall.');
+        const node = createAgent(RED, { instructions: 'Be brief.', prefixTime: false });
+        const first = await run(node, { payload: 'q', context: 'Channel: iMessage.' });
+        assert.strictEqual(m.seen[0].messages[0].content,
+            'Be brief.\n\n## Family\n\nFredrik and Peggy.\n\n## Speakers\n\nKitchen: Sonos Era 100.\n\n## Rooms\n\nKitchen, hall.\n\nChannel: iMessage.');
+        assert.deepStrictEqual(first.msg.agent.warnings, [
+            'Knowledge "Empty" is empty (flow.knowledge.none)',
+            'Two knowledge nodes are named "Family"; the agent gets the first one']);
+        assert.deepStrictEqual(nodes.k2._status, { fill: 'green', shape: 'dot', text: '23 chars' });
+        assert.strictEqual(nodes.k3._status.fill, 'yellow');
+
+        // A new value reaches the next run without a deploy.
+        RED.globalData.set('knowledge.speakers', { kitchen: 'HomePod' });
+        await run(node, { payload: 'q' });
+        assert.match(m.seen[1].messages[0].content, /## Speakers\n\n\{\n {2}"kitchen": "HomePod"\n\}\n\n## Rooms/);
     });
 
     it('switches tool search on above the limit, lists the names, pins always tools and keeps the loaded ones in the session', async function () {

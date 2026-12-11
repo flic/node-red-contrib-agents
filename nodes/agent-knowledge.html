@@ -1,0 +1,90 @@
+<script type="text/html" data-template-name="ftb-agent-knowledge">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Speakers and sound">
+    </div>
+    <div class="form-row">
+        <label for="node-input-source"><i class="fa fa-database"></i> Source</label>
+        <select id="node-input-source" style="width:70%">
+            <option value="text">Text written here</option>
+            <option value="context">Context variable</option>
+        </select>
+    </div>
+    <div class="form-row ftb-knowledge-context">
+        <label for="node-input-key">&nbsp;&nbsp;Variable</label>
+        <input type="text" id="node-input-key" placeholder="kunskap.hogtalare" style="width:70%">
+        <input type="hidden" id="node-input-keyType">
+    </div>
+    <div class="ftb-knowledge-text">
+        <div class="form-row" style="margin-bottom:0;">
+            <label for="node-input-text"><i class="fa fa-file-text-o"></i> Text</label>
+        </div>
+        <div class="form-row">
+            <textarea id="node-input-text" rows="16" style="width:100%; font-family:monospace; font-size:12px; resize:vertical;"></textarea>
+        </div>
+    </div>
+    <div class="form-row">
+        <label for="node-input-maxChars"><i class="fa fa-scissors"></i> Max chars</label>
+        <input type="text" id="node-input-maxChars" placeholder="20000" style="width:100px">
+    </div>
+</script>
+
+<script type="text/html" data-help-name="ftb-agent-knowledge">
+    <p>Knowledge the LLM-Agents wired to this node always have: facts about the people they serve,
+    the home, the platform. Wire an agent's <em>tools &amp; skills</em> output (the third) to this
+    node's input, directly or through link nodes and junctions. Nothing is ever sent to it: the wire
+    says which agents have the knowledge, and one node can be wired to several agents.</p>
+    <p>Unlike a Skill, which the model loads when a task matches, knowledge is in every system
+    prompt: right after the agent's instructions, under a heading with the node's
+    <strong>Name</strong>, before <code>msg.context</code> and the list of skills. Keep it to what
+    the agent needs in most runs.</p>
+    <p>The agent only reads it. To keep it current, let a separate flow write the variable,
+    for instance on a schedule from a memory service; the agent reads the variable on every run, so
+    a new value reaches the next run without a deploy.</p>
+
+    <h3>Properties</h3>
+    <dl class="message-properties">
+        <dt>Name</dt><dd>The heading the model sees. With two knowledge nodes of the same name the
+        agent keeps the first.</dd>
+        <dt>Source</dt><dd><em>Text written here</em>, as markdown, or a <em>Context variable</em>.
+        Placeholders are not filled in.</dd>
+        <dt>Variable</dt><dd>A <code>flow</code> variable (of the tab this node is on) or a
+        <code>global</code> one, for instance <code>kunskap.hogtalare</code>, in the context store
+        chosen next to it. A string is used as it is; anything else as JSON. Use a persistent store so
+        the knowledge is there after a restart, before the flow that fills it has run.</dd>
+        <dt>Max chars</dt><dd>Longer text is cut, with a warning. Default 20000.</dd>
+    </dl>
+
+    <h3>Status</h3>
+    <p>The length of the text the last run got, yellow when it was empty or cut. An empty block is
+    left out, and the agent warns.</p>
+</script>
+
+<script type="text/javascript">
+RED.nodes.registerType('ftb-agent-knowledge', {
+    category: 'AI agents',
+    color: '#d1b3ff',
+    paletteLabel: 'Knowledge',
+    defaults: {
+        name:     { value: '', required: true },
+        source:   { value: 'text' },
+        text:     { value: '' },
+        key:      { value: '', validate: function (v) { return this.source !== 'context' || !!String(v || '').trim(); } },
+        keyType:  { value: 'global' },
+        maxChars: { value: '20000', validate: v => v === '' || /^\d+$/.test(v) }
+    },
+    inputs: 1,
+    outputs: 0,
+    inputLabels: 'from an LLM-Agent\'s tools & skills output',
+    icon: 'font-awesome/fa-lightbulb-o',
+    label: function () { return this.name || 'Knowledge'; },
+    oneditprepare: function () {
+        $('#node-input-key').typedInput({ default: 'global', types: ['flow', 'global'], typeField: '#node-input-keyType' });
+        $('#node-input-source').on('change', function () {
+            const context = $(this).val() === 'context';
+            $('.ftb-knowledge-context').toggle(context);
+            $('.ftb-knowledge-text').toggle(!context);
+        }).trigger('change');
+    }
+});
+</script>

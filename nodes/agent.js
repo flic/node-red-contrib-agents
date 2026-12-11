@@ -31,6 +31,7 @@ const { runAgent, SEARCH_TOOL, toolSearchPrompt } = require('../lib/agent-loop')
 const { buildToolset } = require('../lib/tools');
 const { wiredNodes } = require('../lib/wiring');
 const { collectSkills, skillsPrompt, skillSource } = require('../lib/skills');
+const { collectKnowledge, knowledgePrompt } = require('../lib/knowledge');
 const { buildSystemPrompt } = require('../lib/template');
 const { joinedInput } = require('../lib/dispatch');
 const { approvePattern, renderRequest, notMadeNote, isApprovalAnswer } = require('../lib/confirm');
@@ -93,15 +94,18 @@ module.exports = function (RED) {
         const waiters = new Map();
         const late = new Map();
 
-        // What the tools & skills output is wired to, now: tool sources and skills.
+        // What the tools & skills output is wired to, now: tool sources, skills and knowledge (the
+        // knowledge nodes' promises, read on every run).
         const wired = () => {
             const sources = [];
             const skills = [];
+            const knowledge = [];
             for (const n of wiredNodes(RED, node)) {
                 if (typeof n.agentToolSource === 'function') sources.push(n.agentToolSource());
                 if (typeof n.agentSkill === 'function') skills.push(n.agentSkill());
+                if (typeof n.agentKnowledge === 'function') knowledge.push(n.agentKnowledge());
             }
-            return { sources, ...collectSkills(skills) };
+            return { sources, knowledge, ...collectSkills(skills) };
         };
 
         if (!model) {
@@ -133,10 +137,11 @@ module.exports = function (RED) {
         // asking the flow, and going on with its answer. Answers { result, toolset, searchActive,
         // pending } where pending is set when the conversation has to answer the request.
         async function converse(c) {
-            const { sources, skills, warnings: skillWarnings } = wired();
+            const { sources, skills, knowledge, warnings: skillWarnings } = wired();
+            const { blocks, warnings: knowledgeWarnings } = collectKnowledge(await Promise.all(knowledge));
             const toolset = await buildToolset(skills.length ? sources.concat(skillSource(skills)) : sources,
                 c.signal, { reserved: [SEARCH_TOOL] });
-            toolset.warnings.unshift(...skillWarnings);
+            toolset.warnings.unshift(...skillWarnings, ...knowledgeWarnings);
             for (const w of toolset.warnings) node.warn(w);
 
             // Tool search: on, or auto when the definitions the model would get are longer than the
@@ -145,8 +150,9 @@ module.exports = function (RED) {
             const searchActive = deferred.length > 0 && (toolSearchMode === 'on'
                 || (toolSearchMode === 'auto' && JSON.stringify(toolset.definitions).length > toolSearchChars));
 
-            // The flow's context (a channel's instruction, knowledge fetched before the run) goes where
-            // {{context}} stands, or last when the instructions have no place for it.
+            // Knowledge nodes come right after the instructions. The flow's context (a channel's
+            // instruction, knowledge fetched before the run) goes where {{context}} stands, or after the
+            // knowledge when the instructions have no place for it.
             const instructions = config.instructions || '';
             const context = typeof c.msg.context === 'string' ? c.msg.context.trim()
                 : (c.msg.context === undefined || c.msg.context === null ? '' : JSON.stringify(c.msg.context));
@@ -154,7 +160,8 @@ module.exports = function (RED) {
                 user: c.claims && c.claims.sub,
                 context: c.msg.context,
                 prefixTime: config.prefixTime !== false
-            }) + (context && !/\{\{\s*context\s*\}\}/.test(instructions) ? '\n\n' + context : '')
+            }) + knowledgePrompt(blocks)
+                + (context && !/\{\{\s*context\s*\}\}/.test(instructions) ? '\n\n' + context : '')
                 + skillsPrompt(skills) + (searchActive ? toolSearchPrompt(toolset, toolSearchNames) : '');
 
             const flow = approvalWired();
