@@ -1,6 +1,6 @@
 {
   "name": "@frtnbach/node-red-contrib-agents",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "LLM agent nodes for Node-RED: an agent loop against any OpenAI-compatible endpoint (LiteLLM and the like), MCP Client nodes as tools — remote servers over HTTP, with headers or OAuth as the agent's own identity, or the MCP servers of this Node-RED in-process — with a list of approved tools, Skill nodes loaded when a task needs them, Knowledge nodes always in the prompt (written, or from a flow or global variable), and Conversation nodes that make a source a conversation — turns, sessions and memory in the context store. No SDKs, no LangChain.",
   "keywords": [
     "node-red",

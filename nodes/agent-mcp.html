@@ -63,8 +63,8 @@
         <label>&nbsp;</label>
         <button type="button" class="red-ui-button" id="ftb-agent-mcp-fetch"><i class="fa fa-refresh"></i> Fetch tools</button>
         <span id="ftb-agent-mcp-select" style="margin-left:10px; display:none;">
-            <a href="#" id="ftb-agent-mcp-read">reading ones</a> ·
-            <a href="#" id="ftb-agent-mcp-allnone">all / none</a> ·
+            <span class="ftb-agent-mcp-use-links"><a href="#" id="ftb-agent-mcp-read">reading ones</a> ·
+            <a href="#" id="ftb-agent-mcp-allnone">all / none</a> ·</span>
             <a href="#" id="ftb-agent-mcp-always">always: all / none</a> ·
             <a href="#" id="ftb-agent-mcp-confirm">confirm: writing ones</a>
         </span>
@@ -111,7 +111,11 @@
     tools that only read are checked and the rest are not. A tool the server adds later is not
     offered until someone checks it; the node's status says how many wait, e.g.
     <code>4 of 18 tools, 2 new not approved</code>. <em>All</em> offers every tool, later ones
-    included.</p>
+    included: the <em>use</em> column is then greyed out and checked, and the choices made in it
+    come back if the node is set to <em>approved ones only</em> again.</p>
+    <p>A server that does not say which tools only read (MCP's <code>readOnlyHint</code>) shows
+    neither mark, and every tool counts as writing: none is checked the first time, and all are
+    suggested for <em>confirm</em>.</p>
     <p><strong>Always</strong>: for an agent with tool search on, these tools are shown to the model
     from the start; the others it finds with <code>search_tools</code>. Without tool search the
     column does nothing. <em>always: all / none</em> makes a small server always present.</p>
@@ -226,7 +230,8 @@
                     const row = $('<tr style="border-bottom:1px solid var(--red-ui-secondary-border-color, #ddd);">').appendTo(table);
                     $('<td style="width:28px; vertical-align:top;">').append(
                         $('<input type="checkbox" class="ftb-agent-mcp-tool" style="width:auto; margin:2px 0 0 0;">')
-                            .attr('data-name', t.name).prop('checked', checked)).appendTo(row);
+                            .attr('data-name', t.name).data('approved', checked).prop('checked', checked)
+                            .on('change', function () { $(this).data('approved', $(this).prop('checked')); })).appendTo(row);
                     $('<td style="width:40px; vertical-align:top;" title="Shown to the model even with tool search">').append(
                         $('<input type="checkbox" class="ftb-agent-mcp-always" style="width:auto; margin:2px 0 0 0;">')
                             .attr('data-name', t.name).prop('checked', always.has(t.name))).appendTo(row);
@@ -240,8 +245,26 @@
                     if (!first && !known.has(t.name)) cell.append(badge('new', '#36c'));
                     if (t.description) cell.append($('<div style="opacity:0.75;">').text(String(t.description).slice(0, 160)));
                 });
+                if (!tools.some(t => typeof t.readOnly === 'boolean')) {
+                    $('<div style="margin-bottom:6px; opacity:0.8;">')
+                        .text('The server does not say which tools only read, so none is marked read or write and all count as writing.')
+                        .prependTo(out);
+                }
                 $('#ftb-agent-mcp-select').show();
+                showMode();
             }
+
+            // "All" offers every tool, so the use column says so and cannot be changed; each box
+            // keeps its own choice for a return to "approved ones only".
+            function showMode() {
+                const all = $('#ftb-agent-mcp-mode').val() === 'all';
+                $('.ftb-agent-mcp-tool').each(function () {
+                    $(this).prop('disabled', all).prop('checked', all || !!$(this).data('approved'))
+                        .attr('title', all ? 'Every tool is used: Tools is set to all' : null);
+                });
+                $('.ftb-agent-mcp-use-links').css({ opacity: all ? 0.4 : '', 'pointer-events': all ? 'none' : '' });
+            }
+            $('#ftb-agent-mcp-mode').on('change', showMode);
 
             $('#ftb-agent-mcp-fetch').on('click', function () {
                 const remote = $('#node-input-connection').val() === 'remote';
@@ -265,13 +288,15 @@
                 e.preventDefault();
                 $('.ftb-agent-mcp-tool').each(function () {
                     const t = (shown || []).find(x => x.name === $(this).attr('data-name'));
-                    $(this).prop('checked', !!(t && t.readOnly === true));
+                    const on = !!(t && t.readOnly === true);
+                    $(this).prop('checked', on).data('approved', on);
                 });
             });
             $('#ftb-agent-mcp-allnone').on('click', function (e) {
                 e.preventDefault();
                 const boxes = $('.ftb-agent-mcp-tool');
-                boxes.prop('checked', boxes.filter(':checked').length !== boxes.length);
+                const on = boxes.filter(':checked').length !== boxes.length;
+                boxes.prop('checked', on).data('approved', on);
             });
             $('#ftb-agent-mcp-confirm').on('click', function (e) {
                 e.preventDefault();
@@ -298,7 +323,8 @@
                 const always = [];
                 boxes.each(function () {
                     known.push($(this).attr('data-name'));
-                    if ($(this).prop('checked')) allow.push($(this).attr('data-name'));
+                    // The box's own choice: under "all" every box shows checked.
+                    if ($(this).data('approved')) allow.push($(this).attr('data-name'));
                 });
                 $('.ftb-agent-mcp-always:checked').each(function () { always.push($(this).attr('data-name')); });
                 const confirm = [];
