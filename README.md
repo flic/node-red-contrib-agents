@@ -246,16 +246,21 @@ after them make a source a conversation, with the **Conversation** config node t
 source ─▶ [Conversation In] ─▶ [Dispatcher] ─▶ [agents] ─▶ [Conversation Out] ─▶ channel out / MCP Out
 ```
 
+- **Caller** (on the config node) says whose conversation it is: by default `msg.jwtClaims.sub`,
+  the verified identity MCP In passes on, or a fixed name for a channel of one person. It lives on
+  the config node because every Conversation In of one config must read it the same way. Without
+  one the caller is `anonymous`.
 - **Thread** says what belongs together: `payload.session` from MCP In, a chat's id.
-- **One turn at a time per thread.** While an agent works on a turn, new messages wait for the next
-  one, so two runs never write the same conversation at once. Conversation Out ends the turn, or
+- **One turn at a time per caller and thread.** While an agent works on a turn, the same person's
+  new messages on that thread wait for the next one, so two runs never write the same conversation
+  at once; two people on one thread do not wait for each other. Conversation Out ends the turn, or
   *Turn timeout* (330 s) does.
 - **Batch** (ms): lines that come within the window of each other are one turn. 0 for MCP callers,
   where every call needs its own answer.
 - **New session** after silence and at the day's change, if set; without either a thread is one
   session. *Reset with* (`^/nystart$`, say) starts over, memory and all.
-- **Memory**: questions and final answers, per caller (`jwtClaims.sub`) and session, in global
-  context under `ftb-agents:conversation:<sub>:<session>` in the chosen store — the key shared
+- **Memory**: questions and final answers, per caller and session, in global
+  context under `ftb-agents:conversation:<caller>:<session>` in the chosen store — the key shared
   memory used before 0.9.0, so those conversations go on. The turn leaves Conversation In with the
   history in `msg.conversation`; dispatchers and agents read it, and Conversation Out writes the
   turn once, whoever answered: an agent, a specialist after a handoff, the agent that sums up after
@@ -342,7 +347,8 @@ MCP In ─▶ [Dispatcher] ┼─ 2 Docker ───▶ [Docker]   ─┬──�
   skips the Join and the summing up (`msg.dispatch.agent.fromTask`). In *several specialists* a
   single task stays a task, because that flow may have no path for a handoff answer.
 - **Other**: when no specialist is needed, the model chooses *other* and the same message leaves
-  on output 1, untouched, for a general agent. The *Other* field describes what that agent handles.
+  on output 1, untouched, for a general agent. *other* stands first in the route list, with a fixed name; its description says what that agent
+  handles.
   The model must call a tool (`tool_choice: required`), so the routing call writes no answer and
   stays short: 1.0–1.6 s for a handoff on haven. A question for other costs that second on top of
   the general agent's answer (3.8–5.6 s in all, against 2.8–5.4 s when 0.7 answered itself).

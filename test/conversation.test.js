@@ -134,7 +134,7 @@ describe('lib/conversation', function () {
         assert.ok(store.data.has('ftb-agents:conversation:u:a'));
         await conv.reset('a', 'u');
         assert.ok(!store.data.has('ftb-agents:conversation:u:a'));
-        assert.ok(!store.data.has('ftb-agents:session:a'));
+        assert.ok(!store.data.has('ftb-agents:session:u:a'));
     });
 
     it('with memory off keeps turns and notes and writes nothing', async function () {
@@ -143,7 +143,7 @@ describe('lib/conversation', function () {
         await settle();
         assert.deepStrictEqual([turns[0].conversation.memory, turns[0].conversation.history], [false, []]);
         assert.deepStrictEqual(await answer(turns[0], 'a'), { written: false, closed: true });
-        assert.deepStrictEqual([...store.data.keys()], ['ftb-agents:session:a']);
+        assert.deepStrictEqual([...store.data.keys()], ['ftb-agents:session:u:a']);
     });
 
     it('ends a turn nobody answers, and a late answer is written without closing the next turn', async function () {
@@ -156,6 +156,28 @@ describe('lib/conversation', function () {
         assert.deepStrictEqual(turns.map(m => m.payload), ['one', 'two']);
         assert.deepStrictEqual(await answer(turns[0], 'late'), { written: true, closed: false });
         assert.deepStrictEqual(await answer(turns[1], 'in time'), { written: true, closed: true });
+    });
+
+    it('queues, rotates and remembers per caller and thread: two people on one thread do not wait for each other', async function () {
+        const { turns, conv, store, answer } = setup({});
+        const say = (caller, line) => conv.submit({ thread: 'mcp', text: line, msg: { n: line }, caller,
+            emit: m => turns.push(m), event: () => {} });
+        say('fredrik', 'mine');
+        say('peggy', 'hers');
+        await settle();
+        assert.deepStrictEqual(turns.map(m => [m.payload, m.conversation.caller, m.conversation.key]),
+            [['mine', 'fredrik', 'fredrik:mcp'], ['hers', 'peggy', 'peggy:mcp']]);
+        assert.ok(conv.isOpen('mcp', 'fredrik') && conv.isOpen('mcp', 'peggy'));
+        await answer(turns[1], 'to her');
+        assert.ok(conv.isOpen('mcp', 'fredrik') && !conv.isOpen('mcp', 'peggy'));
+        await answer(turns[0], 'to him');
+        say('peggy', 'again');
+        await settle();
+        assert.deepStrictEqual(turns[2].conversation.history.map(x => x.content), ['hers', 'to her']);
+        assert.ok(store.data.has('ftb-agents:session:fredrik:mcp') && store.data.has('ftb-agents:session:peggy:mcp'));
+        await conv.reset('mcp', 'peggy');
+        assert.ok(store.data.has('ftb-agents:conversation:fredrik:mcp'));
+        assert.ok(!store.data.has('ftb-agents:conversation:peggy:mcp'));
     });
 
     it('a message without a thread is a turn at once, without memory', async function () {

@@ -17,17 +17,26 @@
     </div>
     <div class="form-row" style="margin-bottom:4px;">
         <label><i class="fa fa-list"></i> Routes</label>
-        <span style="font-size:12px; color:#888;">one output each, after output 1 (other)</span>
+        <span style="font-size:12px; color:#888;">one output each; output 1 is other, for everything else</span>
+    </div>
+    <div class="form-row ftb-route-other" style="margin-bottom:4px; border:1px solid var(--red-ui-form-input-border-color, #ccc);
+        border-radius:4px; padding:8px 8px 8px 28px;">
+        <div style="display:flex; gap:6px; align-items:center;">
+            <a href="#" class="ftb-route-other-arrow" style="width:14px; color:inherit;"><i class="fa fa-angle-right"></i></a>
+            <span style="min-width:18px; color:#888;">1</span>
+            <input type="text" value="other" disabled title="The built-in route: every question no specialist is chosen for"
+                style="flex:1; cursor:default;">
+            <i class="fa fa-lock" style="color:#888; width:14px;" title="Built in: it cannot be renamed, moved or removed"></i>
+        </div>
+        <div class="ftb-route-other-details" style="margin-top:8px; padding-left:46px; display:none;">
+            <textarea id="node-input-other" rows="8" style="width:100%; font-size:12px; resize:vertical;"
+                placeholder="General questions, explanations, arithmetic, writing help, and anything none of the specialists covers."></textarea>
+        </div>
     </div>
     <div class="form-row node-input-route-container-row">
         <ol id="node-input-route-container"></ol>
     </div>
     <input type="hidden" id="node-input-outputs">
-    <div class="form-row">
-        <label for="node-input-other"><i class="fa fa-share"></i> Other</label>
-        <textarea id="node-input-other" rows="2" style="width:70%; font-size:12px; resize:vertical;"
-            placeholder="General questions, explanations, arithmetic, writing help, and anything none of the specialists covers."></textarea>
-    </div>
 
     <div class="form-row" style="margin-bottom:4px;">
         <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
@@ -81,8 +90,8 @@
         answer skips the Join and the summing up (<code>msg.dispatch.agent.fromTask</code>).</dd>
     </dl>
     <p>When no specialist is needed, the model chooses <strong>other</strong>: the same message leaves on
-    output 1, untouched. <strong>Other</strong> describes what that output handles; the model chooses by
-    it. The model must choose (tool choice <code>required</code>), so it writes no answer of its own.</p>
+    output 1, untouched. It is the first route in the list, fixed: its description says what that output
+    handles, and the model chooses by it. The model must choose (tool choice <code>required</code>), so it writes no answer of its own.</p>
     <p>When routing fails — a timeout, a model error, a choice that names no route — the question goes to
     other with a warning (<code>msg.dispatch.agent.fallback</code>), unless <strong>On error</strong>
     raises it to a Catch node. A message that has already passed the dispatcher is always an error.</p>
@@ -90,7 +99,8 @@
     <h3>Routes</h3>
     <p>A name and a description per route. The description is what the model chooses by — a route
     without one is not offered, and the status says so: in the LibreChat lab a target known only by its
-    name was routed wrongly. Drag to reorder; the wires follow.</p>
+    name was routed wrongly. The arrow opens a route's description; a warning sign marks a route without
+    one. Drag to reorder; the wires follow.</p>
 
     <h3>The message</h3>
     <dl class="message-properties">
@@ -157,16 +167,39 @@
             };
             const removed = {};
             let added = 0;
+            // Other is route 1 and fixed: shown first, its name not editable, only its description.
+            $('.ftb-route-other-arrow').on('click', function (e) {
+                e.preventDefault();
+                const details = $('.ftb-route-other-details').toggle();
+                $(this).find('i').attr('class', details.is(':visible') ? 'fa fa-angle-down' : 'fa fa-angle-right');
+            });
             $('#node-input-route-container').css('min-height', '120px').editableList({
                 addItem: function (row, i, data) {
                     if (!data.hasOwnProperty('i')) data._i = '_' + (added++);
                     const r = data.r || {};
-                    const line = $('<div>', { style: 'display:flex; gap:6px; align-items:flex-start;' }).appendTo(row);
-                    $('<span>', { class: 'ftb-route-index', style: 'min-width:18px; padding-top:6px; color:#888;' }).appendTo(line);
-                    $('<input>', { type: 'text', class: 'ftb-route-name', placeholder: 'name', style: 'width:120px;' })
+                    // Line 1: the route's name; line 2, shown by the arrow, its description (as in hal2).
+                    const line = $('<div>', { style: 'display:flex; gap:6px; align-items:center;' }).appendTo(row);
+                    const details = $('<div>', { style: 'margin-top:8px; padding-left:46px;' }).appendTo(row).hide();
+                    const arrow = $('<a>', { href: '#', style: 'width:14px; color:inherit;' })
+                        .html('<i class="fa fa-angle-right"></i>').appendTo(line);
+                    $('<span>', { class: 'ftb-route-index', style: 'min-width:18px; color:#888;' }).appendTo(line);
+                    const name = $('<input>', { type: 'text', class: 'ftb-route-name', placeholder: 'name', style: 'flex:1;' })
                         .val(r.name || '').appendTo(line);
-                    $('<textarea>', { class: 'ftb-route-desc', rows: 2, placeholder: 'what this specialist handles (the model chooses by it)',
-                        style: 'flex:1; font-size:12px; resize:vertical;' }).val(r.description || '').appendTo(line);
+                    const missing = $('<i>', { class: 'fa fa-exclamation-triangle', style: 'color:#c0a000;',
+                        title: 'No description: the model is not offered this route' }).appendTo(line);
+                    const desc = $('<textarea>', { class: 'ftb-route-desc', rows: 8,
+                        placeholder: 'what this specialist handles (the model chooses by it)',
+                        style: 'width:100%; font-size:12px; resize:vertical;' }).val(r.description || '').appendTo(details);
+                    const open = show => {
+                        details.toggle(show);
+                        arrow.find('i').attr('class', show ? 'fa fa-angle-down' : 'fa fa-angle-right');
+                    };
+                    arrow.on('click', e => { e.preventDefault(); open(!details.is(':visible')); });
+                    const check = () => missing.toggle(!String(desc.val() || '').trim());
+                    desc.on('input', check);
+                    check();
+                    // A route added with the button opens, so its description gets written.
+                    if (!data.hasOwnProperty('i')) { open(true); name.trigger('focus'); }
                     remap();
                 },
                 removeItem: function (data) {

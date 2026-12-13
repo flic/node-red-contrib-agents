@@ -4,8 +4,11 @@
 // It holds the turns in progress and the memory (lib/conversation.js); dispatchers and agents only
 // read the memory, from msg.conversation.
 //
-// The memory is in global context under ftb-agents:conversation:<sub>:<session>, the key agents
-// with "shared conversation" memory used before 0.9.0, so a conversation from before goes on.
+// The memory is in global context under ftb-agents:conversation:<caller>:<session>, the key agents
+// with "shared conversation" memory used before 0.9.0 (the caller was always msg.jwtClaims.sub, still
+// the default), so a conversation from before goes on. Who the caller is, is set here and not on
+// Conversation In: every Conversation In of one conversation must read it the same way, or one person
+// gets two memories.
 
 const { createConversation } = require('../lib/conversation');
 const { contextStore } = require('../lib/context-store');
@@ -21,6 +24,11 @@ module.exports = function (RED) {
         const strings = text(language);
 
         node.memoryOn = config.memory !== false;
+        // Where Conversation In reads the caller: a msg property, or a fixed text for a channel that
+        // is one person's.
+        node.callerType = config.callerType === 'str' ? 'str' : 'msg';
+        node.caller = String(config.caller === undefined || config.caller === null ? '' : config.caller).trim()
+            || (node.callerType === 'msg' ? 'jwtClaims.sub' : '');
         node.protocol = config.protocol === true;
         node.protocolText = String(config.protocolText || '').trim() || strings.protocol;
         node.resetText = strings.reset;

@@ -174,13 +174,25 @@ describe('ftb-agent node', function () {
         await turn({ payload: 'intruder', sessionId: 's', jwtClaims: { sub: 'mallory' } });
         assert.deepStrictEqual(m.seen[1].messages.map(x => x.content), ['x', 'first', 'answer 2', 'second']);
         assert.deepStrictEqual(m.seen[2].messages.map(x => x.content), ['x', 'intruder']);
-        assert.deepStrictEqual(Object.keys(second.conversation), ['id', 'thread', 'turn', 'isNew']);
+        assert.deepStrictEqual(Object.keys(second.conversation), ['id', 'thread', 'caller', 'turn', 'isNew']);
         assert.deepStrictEqual(RED.globalData.get('ftb-agents:conversation:alice:s').messages.map(x => x.content),
             ['first', 'answer 2', 'second', 'answer 4']);
         // Without Conversation In: no history, nothing written.
         await run(node, { payload: 'alone', sessionId: 's', jwtClaims: { sub: 'alice' } });
         assert.deepStrictEqual(m.seen[3].messages.map(x => x.content), ['x', 'alone']);
         assert.strictEqual(RED.globalData.get('ftb-agents:conversation:alice:s').messages.length, 4);
+        c.stop();
+    });
+
+    it('takes the caller from the Conversation config: a fixed name for a channel of one person', async function () {
+        const m = model(req => ({ role: 'assistant', content: 'answer ' + req.messages.length }));
+        const RED = red({ model1: m });
+        const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
+        const c = conversation(RED, { caller: 'fredrik', callerType: 'str' });
+        const out = await c.done((await run(node, await c.say({ payload: 'hi', sessionId: 's', jwtClaims: { sub: 'other' } }))).msg);
+        assert.strictEqual(out.conversation.caller, 'fredrik');
+        assert.ok(RED.globalData.get('ftb-agents:conversation:fredrik:s'));
+        assert.strictEqual(RED.globalData.get('ftb-agents:conversation:other:s'), undefined);
         c.stop();
     });
 

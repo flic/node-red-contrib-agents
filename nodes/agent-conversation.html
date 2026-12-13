@@ -5,6 +5,12 @@
     </div>
 
     <div class="form-row">
+        <label for="node-config-input-caller"><i class="fa fa-user"></i> Caller</label>
+        <input type="text" id="node-config-input-caller" style="width:70%">
+        <input type="hidden" id="node-config-input-callerType">
+    </div>
+
+    <div class="form-row">
         <label for="node-config-input-memory" style="width:auto;"><i class="fa fa-history"></i> Memory</label>
         <input type="checkbox" id="node-config-input-memory" style="display:inline-block; width:auto; vertical-align:top; margin-left:12px;">
         <label for="node-config-input-memory" style="width:auto;">questions and answers, per caller and session</label>
@@ -71,7 +77,15 @@
     conversation with an agent. One per source, shared by the <strong>Conversation In</strong> nodes
     that start its turns and the <strong>Conversation Out</strong> nodes that finish them.</p>
 
-    <h3>Per thread</h3>
+    <h3>Caller</h3>
+    <p>Who asks: by default <code>msg.jwtClaims.sub</code>, the person behind an MCP call. A fixed text
+    suits a channel that is one person's, such as one person's chat. Everything below is per caller and
+    thread, so two people who happen to use the same thread neither wait for each other's turns nor
+    share a memory. Set here, not on Conversation In, because every Conversation In of this
+    conversation must read the caller the same way. Missing or empty: <em>anonymous</em>. Notes
+    belong to the thread, whoever asks next.</p>
+
+    <h3>Per caller and thread</h3>
     <p>The thread is what Conversation In says belongs together: an MCP caller's session, a chat.</p>
     <dl class="message-properties">
         <dt>One turn at a time</dt>
@@ -91,8 +105,8 @@
     </dl>
 
     <h3>Memory</h3>
-    <p>Questions and final answers, per caller (<code>jwtClaims.sub</code>, or <em>anonymous</em>) and
-    session, in global context under <code>ftb-agents:conversation:&lt;sub&gt;:&lt;session&gt;</code>
+    <p>Questions and final answers, per caller and session, in global context under
+    <code>ftb-agents:conversation:&lt;caller&gt;:&lt;session&gt;</code>
     in the chosen <strong>Context store</strong> — the key agents with shared memory used before
     0.9.0, so those conversations go on. A turn leaves Conversation In with the history; dispatchers
     and agents read it, and Conversation Out writes the turn once, whoever answered. Also kept: the
@@ -116,6 +130,8 @@
         category: 'config',
         defaults: {
             name:         { value: '' },
+            caller:       { value: 'jwtClaims.sub' },
+            callerType:   { value: 'msg' },
             memory:       { value: true },
             memoryStore:  { value: '' },
             maxTurns:     { value: '20', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
@@ -132,6 +148,11 @@
         label: function () { return this.name || 'Conversation'; },
         oneditprepare: function () {
             const node = this;
+            // A config node saved before 0.11.0 has no caller: it was always msg.jwtClaims.sub.
+            if (!node.callerType) $('#node-config-input-callerType').val('msg');
+            if (node.caller === undefined) $('#node-config-input-caller').val('jwtClaims.sub');
+            $('#node-config-input-caller').typedInput({ default: 'msg', types: ['msg', 'str'],
+                typeField: '#node-config-input-callerType' });
             const toggle = () => {
                 $('.ftb-conv-memory').toggle($('#node-config-input-memory').is(':checked'));
                 $('.ftb-conv-protocol').toggle($('#node-config-input-protocol').is(':checked'));

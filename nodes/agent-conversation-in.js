@@ -36,14 +36,15 @@ module.exports = function (RED) {
                 const thread = rawThread === undefined || rawThread === null || rawThread === '' ? '' : String(rawThread);
                 const textValue = RED.util.evaluateNodeProperty(config.text || 'payload', config.textType || 'msg', node, msg);
                 const text = inputText(textValue);
-                const sub = (msg.jwtClaims && msg.jwtClaims.sub) || 'anonymous';
+                const who = conv.caller ? RED.util.evaluateNodeProperty(conv.caller, conv.callerType || 'msg', node, msg) : undefined;
+                const caller = who === undefined || who === null || who === '' || typeof who === 'object' ? 'anonymous' : String(who);
 
                 if (msg.topic === 'note') {
                     conv.engine.note(thread, text);
                     return done();
                 }
                 if (thread && conv.resetPattern && conv.resetPattern.test(text.trim())) {
-                    await conv.engine.reset(thread, sub);
+                    await conv.engine.reset(thread, caller);
                     node.send([null, eventFrom(msg, 'reset', { payload: conv.resetText, typing: false })]);
                     node.status({ text: 'reset ' + thread.slice(0, 24) });
                     return done();
@@ -54,7 +55,7 @@ module.exports = function (RED) {
                 }
 
                 conv.engine.submit({
-                    thread, text, msg, sub,
+                    thread, text, msg, caller,
                     emit: m => {
                         const parts = [m.context, instruction, conv.protocol ? conv.protocolText : '']
                             .filter(p => typeof p === 'string' && p.trim());

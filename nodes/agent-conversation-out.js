@@ -4,7 +4,7 @@
 // thread's next one can start. With the reply protocol on, a leading [react: 👍] becomes
 // msg.reaction = { emoji } and a SILENT answer an empty payload, for the channel's out node.
 //
-// The message goes on without the history: msg.conversation keeps { id, thread, turn, isNew }.
+// The message goes on without the history: msg.conversation keeps { id, thread, caller, turn, isNew }.
 
 const { parseReply } = require('../lib/conversation-text');
 
@@ -24,7 +24,7 @@ module.exports = function (RED) {
                 node.warn('The turn could not be written: ' + e.message);
             }
             const c = msg.conversation;
-            if (c && typeof c === 'object') msg.conversation = { id: c.id, thread: c.thread, turn: c.turn, isNew: c.isNew };
+            if (c && typeof c === 'object') msg.conversation = { id: c.id, thread: c.thread, caller: c.caller, turn: c.turn, isNew: c.isNew };
             if (conv.protocol) {
                 const { react, text } = parseReply(msg.payload);
                 msg.payload = text;
