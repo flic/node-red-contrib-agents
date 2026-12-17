@@ -53,4 +53,13 @@ describe('lib/llm', function () {
         await assert.rejects(client.chat({ messages: [] }), e => e.status === 400 && /context too long/.test(e.message));
         assert.strictEqual(fetch.calls.length, 1);
     });
+
+    it('retries a failed fetch and then says why it failed', async function () {
+        const cause = Object.assign(new Error('getaddrinfo EAI_AGAIN gw'), { code: 'EAI_AGAIN' });
+        const fetch = fakeFetch(() => { throw new TypeError('fetch failed', { cause }); });
+        const client = createChatClient({ baseUrl: 'http://gw:4000/v1', model: 'm', fetch, retries: 2,
+            sleep: () => Promise.resolve() });
+        await assert.rejects(client.chat({ messages: [] }), { message: 'fetch failed (EAI_AGAIN gw)', code: 'EAI_AGAIN' });
+        assert.strictEqual(fetch.calls.length, 3);
+    });
 });

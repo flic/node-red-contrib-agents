@@ -136,4 +136,13 @@ describe('lib/oauth', function () {
         const { client } = setup(w, { scope: 'mcp:write' });
         await assert.rejects(client.listTools(), /may not ask for that scope: not allowed to request scope mcp:write/);
     });
+
+    it('says why the token endpoint could not be reached', async function () {
+        const w = world();
+        const cause = Object.assign(new Error('certificate has expired'), { code: 'CERT_HAS_EXPIRED' });
+        const fetch = (url, init) => url === ISSUER + '/token'
+            ? Promise.reject(new TypeError('fetch failed', { cause })) : w.fetch(url, init);
+        const id = createClientCredentials({ issuer: ISSUER, clientId: 'agent', clientSecret: 'säkert', fetch });
+        await assert.rejects(id.token(MCP, ''), { message: 'fetch failed (CERT_HAS_EXPIRED id.example)' });
+    });
 });

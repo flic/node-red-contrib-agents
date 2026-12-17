@@ -121,6 +121,10 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   - The default answers with the reason on output 1, so an MCP caller gets the reason instead of a
     timeout.
   - The alternative raises the error to a Catch node.
+- When an endpoint does not answer at all, the reason names the cause and the host, as in
+  `fetch failed (EAI_AGAIN chat-litellm)`: a name that does not resolve (`ENOTFOUND`,
+  `EAI_AGAIN`), a refused connection (`ECONNREFUSED`) or a certificate (`CERT_HAS_EXPIRED`).
+  Since 0.15.1, for the model endpoint, MCP servers and token endpoints alike.
 
 **Large results are capped.** **Cap results** (40 000 characters by default) holds for all the
 results of one round of tool calls together. Short results stay whole, and the long ones share what

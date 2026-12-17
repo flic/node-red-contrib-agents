@@ -93,6 +93,13 @@ describe('lib/mcp-client', function () {
         await assert.rejects(client.listTools(), e => e.code === 'unauthorized');
     });
 
+    it('says why a server could not be reached', async function () {
+        const cause = Object.assign(new Error('connect ECONNREFUSED 10.0.0.9:8790'), { code: 'ECONNREFUSED' });
+        const fetch = fakeFetch(() => { throw new TypeError('fetch failed', { cause }); });
+        const client = createMcpClient({ url: 'http://s:8790/mcp', fetch });
+        await assert.rejects(client.listTools(), { message: 'fetch failed (ECONNREFUSED s)', code: 'ECONNREFUSED' });
+    });
+
     it('times out a request that does not answer', async function () {
         const fetch = fakeFetch((call) => {
             if (call.body.method === 'initialize') {
