@@ -31,9 +31,14 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   Nothing is sent to it; the wire is the configuration.
   - *Connection: Node-RED* — an MCP server in this Node-RED, called in-process without a token:
     an MCP Server or MCP Admin node of node-red-contrib-mcp-server, or a hal2 event handler.
-  - *Connection: Remote* — a server over Streamable HTTP. **Headers** is a JSON object stored as a
-    credential; `${NAME}` in a value is replaced by the environment variable `NAME`. Or **OAuth**
-    with the agent's own identity (below).
+  - *Connection: Remote* — a server over Streamable HTTP. **Headers** is a list, as in the http
+    request node, with `Authorization` ready in a new node. Each value is a credential (hidden) or an
+    environment variable; in a credential, `${NAME}` is replaced by the environment variable `NAME`
+    (`Bearer ${MCP_KEY}`). The list is stored as the node's credential, never in the flow. Or
+    **OAuth** with the agent's own identity (below).
+    - Since 0.15.0 the credential is of type text instead of password, so the editor can show the
+      rows again; it is still encrypted on disk and the values are shown hidden. Nodes saved before
+      keep their headers as they are.
   - **Tools**: the approved ones only (default), or all. **Always**: shown to the model even when
     the agent uses tool search. **Confirm**: a person approves each call first (below).
   - **Tool prefix**: put before each tool name with `__`, so the model can tell servers with the
@@ -81,7 +86,7 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
    - A LiteLLM key for this agent alone, so its cost is booked per agent.
 2. **MCP Client**, connection *Remote*:
    - URL `http://litellm:4000/mcp/`.
-   - Auth *headers*: `{"x-litellm-api-key": "Bearer ${AGENT_KEY}"}`.
+   - Auth *headers*: a row with the name `x-litellm-api-key` (other) and the value `Bearer ${AGENT_KEY}`.
    - Deploy, *Fetch tools*, and check `mcp_tool_search` and `mcp_tool_call`.
    - Give the key the servers it may use (`object_permission.mcp_servers`) and
      `mcp_tool_search_enabled`. The model then sees two tools, `mcp_tool_search` and

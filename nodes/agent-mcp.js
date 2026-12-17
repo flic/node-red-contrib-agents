@@ -212,7 +212,8 @@ module.exports = function (RED) {
     }
 
     RED.nodes.registerType('ftb-agent-mcp', AgentMcp, {
-        credentials: { headers: { type: 'password' } }
+        // Text since 0.15.0, so the editor's list can show the rows (see agent-mcp.html).
+        credentials: { headers: { type: 'text' } }
     });
 
     // The editor's list of MCP servers in this Node-RED: deployed nodes that can list and call

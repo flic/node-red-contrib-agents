@@ -51,9 +51,13 @@
         <button type="button" class="red-ui-button" id="ftb-agent-mcp-logout" style="margin-left:4px;"><i class="fa fa-sign-out"></i> Log out</button>
         <div id="ftb-agent-mcp-login-state" style="margin:6px 0 0 104px; font-size:12px;"></div>
     </div>
+    <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-headers" style="margin-bottom:0;">
+        <label><i class="fa fa-list"></i> Headers</label>
+    </div>
     <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-headers">
-        <label for="node-input-headers">&nbsp;&nbsp;Headers</label>
-        <input type="password" id="node-input-headers" placeholder='{"Authorization": "Bearer ${MCP_KEY}"}' style="width:70%">
+        <ol id="ftb-agent-mcp-header-list"></ol>
+        <!-- The credential the node reads: the list, written as a JSON object of name → value. -->
+        <input type="hidden" id="node-input-headers">
     </div>
     <div class="form-row ftb-agent-mcp-remote">
         <label for="node-input-timeout"><i class="fa fa-clock-o"></i> Timeout (s)</label>
@@ -105,11 +109,14 @@
         the approved list is the gate. The caller's <code>msg.jwtClaims</code> reach the tool, so a
         flow behind MCP In with <em>Expose claims</em> sees who asked.</dd>
         <dt>Remote</dt>
-        <dd>A server over Streamable HTTP. <strong>Headers</strong> is a JSON object sent with every
-        request, usually the key: <code>{"x-litellm-api-key": "Bearer ${LITELLM_KEY}"}</code>.
-        <code>${NAME}</code> is replaced by the environment variable (flow, group or process), so the
-        key can live outside Node-RED. Stored as a credential. <strong>Cache list</strong>: how long
-        the tool list is kept, default 300 s.</dd>
+        <dd>A server over Streamable HTTP. <strong>Headers</strong> are sent with every request,
+        usually the key: <code>Authorization</code> with <code>Bearer &lt;token&gt;</code>, which a new
+        node has ready. Add a row for each header; the name is one of the usual ones or your own. The
+        value is a <em>credential</em> (hidden, with the eye to show it) or an <em>environment
+        variable</em> (flow, group or process) that holds the whole value. In a credential,
+        <code>${NAME}</code> is replaced by the environment variable, so <code>Bearer ${MCP_KEY}</code>
+        keeps the key outside Node-RED. All of it is stored as the node's credential, never in the
+        flow. <strong>Cache list</strong>: how long the tool list is kept, default 300 s.</dd>
         <dt>Remote, OAuth</dt>
         <dd>The agent's own identity (an <strong>Agent identity</strong> config node: a client with a
         secret) and the client credentials grant. The node reads the server's protected resource
@@ -202,7 +209,10 @@
             toolPrefix:   { value: '', validate: v => v === undefined || /^[A-Za-z0-9_-]{0,30}$/.test(v) }
         },
         credentials: {
-            headers: { type: 'password' }
+            // A JSON object of name → value, as before 0.15.0. Text, not password, so the editor can
+            // show the rows again: still encrypted on disk, read only with the credentials permission,
+            // and every value shown hidden.
+            headers: { type: 'text' }
         },
         inputs: 1,
         outputs: 0,
@@ -234,6 +244,61 @@
             };
             $('#node-input-connection, #node-input-auth').on('change', toggle);
             toggle();
+
+            // Headers: a list like the http request node's, kept in the credential as a JSON object.
+            // A value that is only ${NAME} is an environment variable; anything else a credential.
+            const HEADER_NAMES = [
+                { value: 'Authorization', label: 'Authorization', hasValue: false },
+                { value: 'X-API-Key', label: 'X-API-Key', hasValue: false },
+                { value: 'User-Agent', label: 'User-Agent', hasValue: false },
+                { value: 'other', label: 'other', hasValue: true, icon: 'red/images/typedInput/az.svg' }
+            ];
+            const ENV_ONLY = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+            const headerList = $('#ftb-agent-mcp-header-list').css({ 'min-height': '90px', 'min-width': '450px' }).editableList({
+                addItem: function (container, i, h) {
+                    h = h || {};
+                    const row = $('<div/>').css({ overflow: 'hidden', whiteSpace: 'nowrap', display: 'flex' }).appendTo(container);
+                    const nameCell = $('<div/>').css({ 'flex-grow': 1 }).appendTo(row);
+                    const name = $('<input/>', { class: 'ftb-agent-mcp-header-name', type: 'text', style: 'width:100%' })
+                        .appendTo(nameCell).typedInput({ types: HEADER_NAMES });
+                    const valueCell = $('<div/>').css({ 'flex-grow': 1, 'margin-left': '10px' }).appendTo(row);
+                    const value = $('<input/>', { class: 'ftb-agent-mcp-header-value', type: 'text', style: 'width:100%' })
+                        .appendTo(valueCell).typedInput({ types: ['cred', 'env'] });
+                    const preset = HEADER_NAMES.find(t => t.value !== 'other' && t.value.toLowerCase() === String(h.name || '').toLowerCase());
+                    if (preset) name.typedInput('type', preset.value);
+                    else { name.typedInput('type', 'other'); name.typedInput('value', h.name || ''); }
+                    const env = ENV_ONLY.exec(h.value || '');
+                    if (env) { value.typedInput('type', 'env'); value.typedInput('value', env[1]); }
+                    else { value.typedInput('type', 'cred'); value.typedInput('value', h.value || ''); }
+                    name.add(value).on('change', writeHeaders);
+                },
+                removeItem: () => writeHeaders(),
+                sortItems: () => writeHeaders(),
+                sortable: true,
+                removable: true
+            });
+            function readHeaders() {
+                const out = {};
+                headerList.editableList('items').each(function () {
+                    const n = $(this).find('.ftb-agent-mcp-header-name');
+                    const v = $(this).find('.ftb-agent-mcp-header-value');
+                    const key = (n.typedInput('type') === 'other' ? String(n.typedInput('value') || '') : n.typedInput('type')).trim();
+                    const raw = String(v.typedInput('value') || '');
+                    const val = v.typedInput('type') === 'env' ? (raw.trim() ? '${' + raw.trim() + '}' : '') : raw;
+                    if (key && val.trim()) out[key] = val;
+                });
+                return out;
+            }
+            function writeHeaders() {
+                const h = readHeaders();
+                $('#node-input-headers').val(Object.keys(h).length ? JSON.stringify(h) : '');
+            }
+            node._ftbWriteHeaders = writeHeaders;
+            let saved = {};
+            try { saved = JSON.parse($('#node-input-headers').val() || '{}') || {}; } catch (e) { saved = {}; }
+            const rows = Object.keys(saved).filter(k => saved[k] !== null && saved[k] !== undefined);
+            if (rows.length) rows.forEach(k => headerList.editableList('addItem', { name: k, value: String(saved[k]) }));
+            else headerList.editableList('addItem', { name: 'Authorization', value: '' });
 
             // The person's login, as the deployed node has it.
             const loginState = $('#ftb-agent-mcp-login-state');
@@ -393,10 +458,12 @@
             // A list fetched for another server would approve the wrong names.
             providerSelect.on('change', () => { if (shown) { shown = null; out.text('Fetch the tools of this server.'); $('#ftb-agent-mcp-select').hide(); } });
         },
-        oneditcancel: function () { if (this._ftbStopLogin) this._ftbStopLogin(); delete this._ftbStopLogin; },
+        oneditcancel: function () { if (this._ftbStopLogin) this._ftbStopLogin(); delete this._ftbStopLogin; delete this._ftbWriteHeaders; },
         oneditsave: function () {
             if (this._ftbStopLogin) this._ftbStopLogin();
             delete this._ftbStopLogin;
+            if (this._ftbWriteHeaders) this._ftbWriteHeaders();
+            delete this._ftbWriteHeaders;
             const prev = this.access || { mode: 'approved', allow: [], known: [], always: [], confirm: [] };
             const mode = $('#ftb-agent-mcp-mode').val();
             const boxes = $('.ftb-agent-mcp-tool');
