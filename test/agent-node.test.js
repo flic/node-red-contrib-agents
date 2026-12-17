@@ -31,7 +31,8 @@ function makeRED(nodes, configs) {
     return {
         types,
         events: new EventEmitter(),
-        httpAdmin: { get: () => {} },
+        httpAdmin: { get: () => {}, post: () => {}, delete: () => {} },
+        log: { warn: () => {} },
         auth: { needsPermission: () => (req, res, next) => next() },
         nodes: {
             createNode(node, cfg) {
@@ -58,9 +59,11 @@ function makeRED(nodes, configs) {
                     node.context()[type].get(m ? m[2] : value, m ? m[1] : undefined, cb);
                     return;
                 }
-                const v = type === 'msg' ? getPath(msg, value) : (type === 'str' ? value : undefined);
+                const v = type === 'msg' ? value.split('.').reduce((o, k) => o[k], msg) : (type === 'str' ? value : undefined);
                 return cb ? cb(null, v) : v;
             },
+            // As Node-RED's: a missing parent is a TypeError ("reading 'sub'"), not undefined.
+            getMessageProperty: (msg, expr) => expr.split('.').reduce((o, k) => o[k], msg),
             cloneMessage: m => JSON.parse(JSON.stringify(m))
         },
         contexts,
@@ -196,6 +199,22 @@ describe('ftb-agent node', function () {
         c.stop();
     });
 
+    it('takes a note and a turn without jwtClaims: the note has no caller, the turn is anonymous', async function () {
+        const m = model(req => ({ role: 'assistant', content: 'answer ' + req.messages.length }));
+        const RED = red({ model1: m });
+        const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
+        const c = conversation(RED, {});
+        const errors = [];
+        await new Promise(resolve => c.cin.emit('input', { topic: 'note', payload: 'Briefing sent.', sessionId: 's' },
+            () => {}, err => { if (err) errors.push(err); resolve(); }));
+        assert.deepStrictEqual(errors, []);
+        const out = await c.done((await run(node, await c.say({ payload: 'what?', sessionId: 's' }))).msg);
+        assert.strictEqual(out.conversation.caller, 'anonymous');
+        const asked = m.seen[0].messages[1].content;
+        assert.ok(asked.includes('Briefing sent.') && asked.endsWith('what?'), asked);
+        c.stop();
+    });
+
     it('adds msg.context after the instructions when they have no {{context}}', async function () {
         const m = model([{ role: 'assistant', content: 'a' }, { role: 'assistant', content: 'b' }]);
         const RED = red({ model1: m });
@@ -229,8 +248,41 @@ describe('ftb-agent node', function () {
         assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['sl_departures']);
         assert.deepStrictEqual(calls, [{ name: 'sl_departures', args: { stop: 'Odenplan' }, claims: { sub: 'u1' } }]);
         assert.strictEqual(progress.length, 1);
-        assert.strictEqual(progress[0].payload.label, 'Calling sl_departures');
+        assert.strictEqual(progress[0].progress.label, 'Calling sl_departures');
+        assert.strictEqual(progress[0].payload, 'Använder sl_departures');
         assert.ok(!JSON.stringify(progress[0]).includes('Odenplan'));
+    });
+
+    it('sends the model\'s own line as progress, once, with the turn\'s channel fields and without the turn', async function () {
+        const server = {
+            listTools: () => [{ name: 'atv_status', inputSchema: { type: 'object', properties: {} } }],
+            callTool: async () => ({ ok: true, text: 'paused' })
+        };
+        const call = id => ({ id, type: 'function', function: { name: 'atv_status', arguments: '{}' } });
+        const m = model([
+            { role: 'assistant', content: 'Kollar vad som spelas hemma.', tool_calls: [call('t1')] },
+            { role: 'assistant', content: 'Kollar vad som spelas hemma.', tool_calls: [call('t2')] },
+            { role: 'assistant', content: null, tool_calls: [call('t3')] },
+            { role: 'assistant', content: 'Pausad i köket.' }
+        ]);
+        const nodes = { model1: m, srv: server };
+        const RED = red(nodes, [
+            { id: 'srv', type: 'ftb-mcp-server' },
+            { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
+            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] }
+        ]);
+        createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', access: { mode: 'all' } });
+        const { msg, progress } = await run(createAgent(RED, {}), { payload: 'vad spelas?', spectrum: { spaceId: 'sp1', person: 'fredrik' },
+            conversation: { id: 's', thread: 'sp1', history: [{ role: 'user', content: 'hemligt' }], language: 'sv' }, context: 'kanal' });
+        assert.strictEqual(msg.payload, 'Pausad i köket.');
+        assert.deepStrictEqual(progress.map(p => p.payload), ['Kollar vad som spelas hemma.', 'Använder atv_status']);
+        assert.deepStrictEqual(progress[0].spectrum, { spaceId: 'sp1', person: 'fredrik' });
+        assert.strictEqual(progress[0].progress.note, 'Kollar vad som spelas hemma.');
+        for (const k of ['conversation', 'context', 'parts']) assert.strictEqual(progress[0][k], undefined);
+        assert.ok(!JSON.stringify(progress).includes('hemligt'));
+        // The progress is a copy: changing it does not change the turn.
+        progress[0].spectrum.spaceId = 'x';
+        assert.strictEqual(msg.spectrum.spaceId, 'sp1');
     });
 
     it('offers a prefixed MCP Client\'s tools under the prefix, approved and called by their own names', async function () {
@@ -521,6 +573,83 @@ describe('ftb-agent-mcp node', function () {
     });
 });
 
+describe('ftb-agent with an MCP Client logged in as a person', function () {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const { createClientCredentials } = require('../lib/oauth');
+    let dir;
+    let orig;
+    beforeEach(function () {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ftb-agent-login-'));
+        orig = globalThis.fetch;
+        globalThis.fetch = async (url, init) => {
+            const j = (b, status) => new Response(JSON.stringify(b), { status: status || 200, headers: { 'content-type': 'application/json' } });
+            if (url === 'https://id.example/.well-known/openid-configuration') {
+                return j({ issuer: 'https://id.example', token_endpoint: 'https://id.example/token',
+                    device_authorization_endpoint: 'https://id.example/device/authorize' });
+            }
+            if (url === 'https://id.example/device/authorize') {
+                return j({ device_code: 'dc', user_code: 'WXYZ-9876', verification_uri_complete: 'https://id.example/device?code=WXYZ-9876',
+                    expires_in: 900, interval: 5 });
+            }
+            if (url === 'https://id.example/token') return j({ error: 'authorization_pending' }, 400);
+            return new Response('no', { status: 404 });
+        };
+    });
+    afterEach(function () {
+        globalThis.fetch = orig;
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    async function ask(caller) {
+        const m = model([{ role: 'assistant', content: 'Inkorgen kräver inloggning.' }]);
+        const id = createClientCredentials({ issuer: 'https://id.example', clientId: 'nr', clientSecret: 's' });
+        const nodes = { model1: m, ident: { oauthClient: () => id } };
+        const RED = red(nodes, [
+            { id: 'inbox', type: 'ftb-agent-mcp', wires: [] },
+            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['inbox']] }
+        ]);
+        RED.settings = { userDir: dir, credentialSecret: 'cs' };
+        const mcp = createMcpNode(RED, nodes, { id: 'inbox', name: 'Inbox', connection: 'remote', url: 'https://inbox.example/mcp',
+            auth: 'user', identity: 'ident', scope: 'mcp:inbox', person: 'peggy', personSub: 'sub-peggy', access: { mode: 'all' } });
+        const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
+        const c = conversation(RED, { caller, callerType: 'str' });
+        const { msg } = await run(node, await c.say({ payload: 'nya mejl?', sessionId: 's' }));
+        c.stop();
+        mcp.emit('close', () => {});
+        return { msg, m, mcp };
+    }
+
+    it('ends the person\'s answer with the login link, written by the node, and tells the model so', async function () {
+        const { msg, m, mcp } = await ask('peggy');
+        assert.match(msg.payload, /^Inkorgen kräver inloggning\.\n\nLogga in för Inbox: https:\/\/id\.example\/device\?code=WXYZ-9876 \(kod WXYZ-9876, gäller till \d\d:\d\d\)$/);
+        assert.match(m.seen[0].messages[0].content, /Not available: peggy is not logged in to Inbox\. A login link/);
+        assert.deepStrictEqual(msg.agent.logins.map(l => [l.server, l.person, l.offered]), [['Inbox', 'peggy', true]]);
+        assert.deepStrictEqual(mcp._status, { fill: 'yellow', shape: 'ring', text: 'waiting for peggy to log in' });
+    });
+
+    it('gives anyone else no link, only that the person has to log in', async function () {
+        const { msg, m } = await ask('fredrik');
+        assert.strictEqual(msg.payload, 'Inkorgen kräver inloggning.\n\nPeggy behöver logga in för Inbox innan den kan användas.');
+        assert.match(m.seen[0].messages[0].content, /only peggy can/);
+        assert.ok(!/WXYZ/.test(JSON.stringify(msg)));
+    });
+
+    it('leaves the line of a delegated task to the agent that sums up, which has the same correlation id', async function () {
+        const logins = require('../lib/logins');
+        logins.register('corr-d', { key: 'inbox', label: 'Inbox', person: 'peggy' });
+        const m = model(req => ({ role: 'assistant', content: 'svar ' + req.messages.length }));
+        const RED = red({ model1: m });
+        const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
+        const task = await run(node, { payload: 'mejlen', correlationId: 'corr-d', parts: { id: 'p', index: 0, count: 1 },
+            dispatch: { mode: 'delegate', route: 'Peapod', question: 'q' } });
+        assert.strictEqual(task.msg.payload, 'svar 2');
+        const sum = await run(node, { payload: { Peapod: 'svar 2' }, correlationId: 'corr-d',
+            dispatch: { mode: 'delegate', question: 'nya mejl?' } });
+        assert.match(sum.msg.payload, /\n\nPeggy behöver logga in för Inbox innan den kan användas\.$/);
+    });
+});
+
 const DISPATCHER = path.join(__dirname, '..', 'nodes', 'agent-dispatcher.js');
 
 function createDispatcher(RED, config) {
@@ -562,7 +691,7 @@ describe('ftb-agent-dispatcher node', function () {
             ['other', 'handoff', 's1', undefined]);
         assert.strictEqual(m.seen[0].toolChoice, 'required');
         assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['transfer_to_docker', 'transfer_to_node-red', 'delegate', 'other']);
-        assert.deepStrictEqual(m.seen[0].tools[2].function.parameters.properties.route.enum, ['Docker', 'Node-RED']);
+        assert.deepStrictEqual(m.seen[0].tools[2].function.parameters.properties.route.enum, ['Docker', 'Node-RED', 'other']);
         assert.strictEqual(RED.globalData.size, 0);
     });
 
@@ -623,6 +752,17 @@ describe('ftb-agent-dispatcher node', function () {
         assert.strictEqual(over[0].payload, 'q');
         assert.match(over[0].dispatch.agent.fallback, /at most 10 are sent/);
         assert.ok(over.slice(1).every(o => o === null));
+    });
+
+    it('sends a task for other on output 1, beside the specialists\' tasks, for the Join', async function () {
+        const m = model([delegate([{ route: 'Docker', task: 'Any unhealthy containers?' }, { route: 'other', task: 'Any news today?' }])]);
+        const RED = red({ model1: m }, []);
+        const out = await route(createDispatcher(RED, { mode: 'auto', other: 'Web search and news.' }), { payload: 'briefing' });
+        const [news, docker] = [out[0], out[1]];
+        assert.deepStrictEqual([news.payload, news.parts.key, news.parts.count, news.dispatch.mode, news.dispatch.route],
+            ['Any news today?', 'other', 2, 'delegate', 'other']);
+        assert.strictEqual(docker.parts.id, news.parts.id);
+        assert.match(m.seen[0].messages[0].content, /can be a task for other, the default/);
     });
 
     it('raises an error for a message that has already passed it', async function () {
@@ -710,6 +850,32 @@ describe('ftb-agent behind a dispatcher', function () {
         assert.deepStrictEqual(RED.globalData.get('ftb-agents:conversation:u:s1').messages.map(x => x.content),
             ['earlier', 'before', 'is anything wrong?', 'Docker has two unhealthy containers; the flows are fine.']);
         c.stop();
+    });
+
+    it('reports a delegated task\'s progress with the question\'s channel fields, without parts or dispatch', async function () {
+        const server = { listTools: () => [{ name: 'ping', inputSchema: { type: 'object', properties: {} } }], callTool: async () => ({ ok: true, text: 'pong' }) };
+        const m = model([
+            { role: 'assistant', content: 'Pingar routern.', tool_calls: [{ id: 't1', type: 'function', function: { name: 'ping', arguments: '{}' } }] },
+            { role: 'assistant', content: 'Up.' }
+        ]);
+        const nodes = { model1: m, srv: server };
+        const RED = red(nodes, [
+            { id: 'srv', type: 'ftb-mcp-server' },
+            { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
+            { id: 'net', type: 'ftb-agent', wires: [[], [], ['tools1']] }
+        ]);
+        createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', access: { mode: 'all' } });
+        const agent = createAgent(RED, { id: 'net', name: 'Nätverk' });
+        const { msg, progress } = await run(agent, { payload: 'Is the router up?', spectrum: { spaceId: 'sp2' },
+            parts: { id: 'p', index: 0, count: 2, type: 'object', key: 'Nätverk' },
+            dispatch: { from: 'Bob', route: 'Nätverk', mode: 'delegate', question: 'is the net ok?', chain: ['disp1'] } });
+        assert.strictEqual(msg.payload, 'Up.');
+        assert.strictEqual(progress.length, 1);
+        assert.strictEqual(progress[0].payload, 'Pingar routern.');
+        assert.strictEqual(progress[0].agent, 'Nätverk');
+        assert.deepStrictEqual(progress[0].spectrum, { spaceId: 'sp2' });
+        assert.strictEqual(progress[0].parts, undefined);
+        assert.strictEqual(progress[0].dispatch, undefined);
     });
 
     it('refuses a message whose dispatch chain already holds it, and warns about memory settings from before 0.9.0', async function () {

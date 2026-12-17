@@ -45,6 +45,24 @@ describe('lib/dispatch', function () {
         assert.deepStrictEqual(routingTools([{ name: 'x', description: 'y' }], 'one').tools.map(t => t.function.name), ['transfer_to_x', 'other']);
     });
 
+    it('offers other as a task too, last and as the default; other alone in auto is the question as asked', function () {
+        const r = routingTools(routes, 'auto', 'Web search and news.');
+        const d = r.tools.find(t => t.function.name === 'delegate').function;
+        assert.deepStrictEqual(d.parameters.properties.route.enum, ['Docker', 'docker', 'other']);
+        assert.match(d.description, /- other \(the default, for a part none of the others covers\): Web search and news\.$/);
+        const both = decide({ tool_calls: [call('delegate', { route: 'Docker', task: 'containers?' }),
+            call('delegate', { route: 'other', task: 'news?' })] }, r);
+        assert.deepStrictEqual([both.kind, both.tasks.map(t => [t.route.name, t.route.output, t.task])],
+            ['delegate', [['Docker', 1, 'containers?'], ['other', 0, 'news?']]]);
+        assert.deepStrictEqual(decide({ tool_calls: [call('delegate', { route: 'other', task: 'news?' })] }, r), { kind: 'other' });
+        const many = decide({ tool_calls: [call('delegate', { route: 'other', task: 'news?' })] }, routingTools(routes, 'many'));
+        assert.deepStrictEqual([many.kind, many.tasks[0].route.output], ['delegate', 0]);
+        // A route the user named "other" keeps the name; other is then no task route.
+        const named = routingTools([{ name: 'other', description: 'mine' }], 'many');
+        assert.deepStrictEqual(named.tools.find(t => t.function.name === 'delegate').function.parameters.properties.route.enum, ['other']);
+        assert.strictEqual(decide({ tool_calls: [call('delegate', { route: 'other', task: 't' })] }, named).tasks[0].route.output, 1);
+    });
+
     it('writes the joined answers under each route\'s name', function () {
         assert.strictEqual(joinedInput('q?', { A: 'one', B: { n: 2 } }), 'The question: q?\n\nThe specialists answered:\n\n## A\none\n\n## B\n{"n":2}');
     });

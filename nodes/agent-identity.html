@@ -24,6 +24,9 @@
     <p>Use one identity per agent, so each agent's access is granted on its own. In the
     authorization server: a confidential client, allowed the client credentials grant (machine to
     machine) on the MCP servers' APIs. It needs no callback URL.</p>
+    <p>For <em>Auth: OAuth (a person's login)</em> the identity is only the OAuth client the person
+    logs in through: allow it the device code grant, and grant the servers' scopes as user access,
+    not machine to machine. The access is then the person's.</p>
     <h3>Properties</h3>
     <dl class="message-properties">
         <dt>Issuer</dt><dd>The authorization server, as the MCP servers name it in their metadata.

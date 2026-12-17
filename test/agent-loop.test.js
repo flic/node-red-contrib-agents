@@ -25,6 +25,19 @@ const toolset = (impl) => ({
 });
 
 describe('lib/agent-loop', function () {
+    it('gives the first call of a round the model\'s own text as note, trimmed to 200 characters', async function () {
+        const chat = scripted([
+            { role: 'assistant', content: '  Söker efter listan.  ', tool_calls: [toolCall('1', 'get', {}), toolCall('2', 'slow', {})] },
+            { role: 'assistant', content: 'x'.repeat(300), tool_calls: [toolCall('3', 'get', {})] },
+            { role: 'assistant', content: null, tool_calls: [toolCall('4', 'get', {})] },
+            { role: 'assistant', content: 'done' }
+        ]);
+        const progress = [];
+        await runAgent({ chat, system: 's', input: 'q', toolset: toolset(async () => ({ content: [{ type: 'text', text: 'ok' }] })),
+            onProgress: p => progress.push(p.note) });
+        assert.deepStrictEqual(progress, ['Söker efter listan.', undefined, 'x'.repeat(200), undefined]);
+    });
+
     it('calls tools in parallel, feeds the results back and returns the answer', async function () {
         const started = [];
         const chat = scripted([

@@ -29,20 +29,34 @@ module.exports = function (RED) {
             return Object.assign(m, { topic }, extra);
         };
 
+        // A msg property whose parent is missing (jwtClaims.sub without msg.jwtClaims) is undefined,
+        // not an error: RED.util.getMessageProperty throws a TypeError for it.
+        const read = (value, type, msg) => {
+            if ((type || 'msg') !== 'msg') return RED.util.evaluateNodeProperty(value, type, node, msg);
+            try {
+                return RED.util.getMessageProperty(msg, value);
+            } catch (err) {
+                if (err instanceof TypeError) return undefined;
+                throw err;
+            }
+        };
+
         node.on('input', async function (msg, send, done) {
             if (!conv) return done(new Error('No Conversation configured'));
             try {
-                const rawThread = RED.util.evaluateNodeProperty(config.thread || 'sessionId', config.threadType || 'msg', node, msg);
+                const rawThread = read(config.thread || 'sessionId', config.threadType, msg);
                 const thread = rawThread === undefined || rawThread === null || rawThread === '' ? '' : String(rawThread);
-                const textValue = RED.util.evaluateNodeProperty(config.text || 'payload', config.textType || 'msg', node, msg);
+                const textValue = read(config.text || 'payload', config.textType, msg);
                 const text = inputText(textValue);
-                const who = conv.caller ? RED.util.evaluateNodeProperty(conv.caller, conv.callerType || 'msg', node, msg) : undefined;
-                const caller = who === undefined || who === null || who === '' || typeof who === 'object' ? 'anonymous' : String(who);
 
+                // A note belongs to the thread, whoever asks next: it has no caller (a delivered
+                // notification carries no jwtClaims).
                 if (msg.topic === 'note') {
                     conv.engine.note(thread, text);
                     return done();
                 }
+                const who = conv.caller ? read(conv.caller, conv.callerType, msg) : undefined;
+                const caller = who === undefined || who === null || who === '' || typeof who === 'object' ? 'anonymous' : String(who);
                 if (thread && conv.resetPattern && conv.resetPattern.test(text.trim())) {
                     await conv.engine.reset(thread, caller);
                     node.send([null, eventFrom(msg, 'reset', { payload: conv.resetText, typing: false })]);

@@ -51,6 +51,7 @@ module.exports = function (RED) {
             windowMs: num(config.batchMs, 0),
             timeoutMs: num(config.timeout, 330) * 1000,
             notesText: strings.notes,
+            language,
             log: { info: t => node.log(t), warn: t => node.warn(t) }
         });
 

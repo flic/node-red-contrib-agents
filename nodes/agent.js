@@ -35,6 +35,7 @@ const { collectKnowledge, knowledgePrompt } = require('../lib/knowledge');
 const { buildSystemPrompt } = require('../lib/template');
 const { joinedInput } = require('../lib/dispatch');
 const { approvePattern, renderRequest, notMadeNote, isApprovalAnswer } = require('../lib/confirm');
+const logins = require('../lib/logins');
 
 const APPROVAL_PORT = 3;
 
@@ -52,6 +53,25 @@ function inputText(value) {
         for (const k of TEXT_FIELDS) if (typeof value[k] === 'string') return value[k];
     }
     return JSON.stringify(value);
+}
+
+// Progress for the channel (output 2): the turn's own message — msg.spectrum and whatever else says
+// where it came from — without the turn itself, so a channel's Out node can show it in the right
+// place, as Conversation In's events do.
+const NOT_CHANNEL = new Set(['payload', 'conversation', 'context', 'parts', 'agent', 'approval', 'dispatch', 'topic', '_msgid']);
+function channelFields(msg, clone) {
+    const out = {};
+    for (const k of Object.keys(msg)) if (!NOT_CHANNEL.has(k)) out[k] = msg[k];
+    return clone(out);
+}
+
+// The line a person waiting sees: the model's own words beside the calls when it wrote some (the
+// channel's instruction asks for them), else which tool runs. Tool search alone says nothing.
+const FALLBACK = { sv: tool => 'Använder ' + tool, en: tool => 'Using ' + tool };
+function progressLine(p, lang) {
+    if (p.note) return p.note;
+    if (!p.tool || p.label === 'Searching for tools') return null;
+    return (lang === 'en' ? FALLBACK.en : FALLBACK.sv)(p.tool);
 }
 
 // What a dispatcher's message asks of this agent.
@@ -137,10 +157,11 @@ module.exports = function (RED) {
         // asking the flow, and going on with its answer. Answers { result, toolset, searchActive,
         // pending } where pending is set when the conversation has to answer the request.
         async function converse(c) {
+            c.shown = new Set();
             const { sources, skills, knowledge, warnings: skillWarnings } = wired();
             const { blocks, warnings: knowledgeWarnings } = collectKnowledge(await Promise.all(knowledge));
             const toolset = await buildToolset(skills.length ? sources.concat(skillSource(skills)) : sources,
-                c.signal, { reserved: [SEARCH_TOOL] });
+                c.signal, { reserved: [SEARCH_TOOL], ctx: c.toolCtx });
             toolset.warnings.unshift(...skillWarnings, ...knowledgeWarnings);
             for (const w of toolset.warnings) node.warn(w);
 
@@ -162,7 +183,8 @@ module.exports = function (RED) {
                 prefixTime: config.prefixTime !== false
             }) + knowledgePrompt(blocks)
                 + (context && !/\{\{\s*context\s*\}\}/.test(instructions) ? '\n\n' + context : '')
-                + skillsPrompt(skills) + (searchActive ? toolSearchPrompt(toolset, toolSearchNames) : '');
+                + skillsPrompt(skills) + (searchActive ? toolSearchPrompt(toolset, toolSearchNames) : '')
+                + (toolset.unavailable.length ? '\n\n' + toolset.unavailable.join('\n') : '');
 
             const flow = approvalWired();
             const confirm = c.role === 'task' || (!c.canPause && !flow) ? 'refuse' : 'pause';
@@ -186,16 +208,19 @@ module.exports = function (RED) {
                     user: c.claims && c.claims.sub,
                     metadata: { agent: name, correlation_id: String(c.correlationId || ''),
                         ...(c.claims && c.claims.client_id ? { client: String(c.claims.client_id) } : {}) },
-                    ctx: { claims: c.claims, correlationId: c.correlationId },
+                    ctx: c.toolCtx,
                     toolSearch: { active: searchActive, loaded: c.loadedTools },
                     confirm,
                     resume,
                     onProgress: p => {
                         node.status({ fill: 'blue', shape: 'dot', text: p.label });
-                        c.send([null, {
-                            topic: 'progress', payload: p, agent: name,
+                        const line = progressLine(p, c.msg.conversation && c.msg.conversation.language);
+                        if (!line || c.shown.has(line)) return;
+                        c.shown.add(line);
+                        c.send([null, Object.assign(channelFields(c.msg, RED.util.cloneMessage), {
+                            topic: 'progress', payload: line, progress: p, agent: name,
                             sessionId: c.conversationId, correlationId: c.correlationId, _mcpCallId: c.msg._mcpCallId
-                        }, null, null]);
+                        }), null, null]);
                     }
                 }));
                 add(result);
@@ -259,7 +284,7 @@ module.exports = function (RED) {
             }
 
             const claims = msg.jwtClaims || null;
-            const correlationId = msg.correlationId || msg._msgid;
+            const correlationId = msg.correlationId || msg._msgid || crypto.randomUUID();
             msg.correlationId = correlationId;
 
             // Calls nested in-process (chain) and messages routed by dispatchers (msg.dispatch.chain).
@@ -294,6 +319,18 @@ module.exports = function (RED) {
             // The conversation the turn belongs to, from Conversation In; a delegated task has none.
             const conv = msg.conversation && typeof msg.conversation === 'object' && role !== 'task' ? msg.conversation : null;
             const conversationId = conv ? conv.id : undefined;
+            // Who asks, for tools that answer per person; a delegated task still asks for its caller.
+            const asked = msg.conversation && typeof msg.conversation === 'object' ? msg.conversation : {};
+            const toolCtx = { claims, correlationId, caller: asked.caller };
+            // Logins the tools found missing (lib/logins.js), one line each at the end of the answer.
+            // A delegated task leaves them for the agent that sums up.
+            const withLogins = (text, out) => {
+                if (role === 'task') return text;
+                const items = logins.take(correlationId);
+                if (!items.length) return text;
+                out.logins = logins.summary(items);
+                return (text ? String(text).trimEnd() + '\n\n' : '') + logins.lines(items, asked.language).join('\n');
+            };
             try {
                 if (!model) throw new Error('No model configured');
                 // A summary's turn is the question that was asked, not the specialists' answers.
@@ -335,7 +372,7 @@ module.exports = function (RED) {
 
                 const { result, toolset, searchActive, pending } = await converse({
                     msg, send, input, history, claims, correlationId, conversationId, canPause, role, outer,
-                    resume, signal: ctrl.signal, timer, loadedTools
+                    resume, signal: ctrl.signal, timer, loadedTools, toolCtx
                 });
 
                 const info = {
@@ -349,7 +386,7 @@ module.exports = function (RED) {
                 if (pending) {
                     // Conversation Out keeps the call; the request is the answer for now.
                     conv.pending = pending;
-                    msg.payload = (result.paused.text ? result.paused.text.trim() + '\n\n' : '') + pending.text;
+                    msg.payload = withLogins((result.paused.text ? result.paused.text.trim() + '\n\n' : '') + pending.text, info);
                     msg.agent = Object.assign(info, { pending: { id: pending.id, expiresAt: pending.expiresAt },
                         durationMs: Date.now() - started });
                     send([msg, null, null, null]);
@@ -357,7 +394,7 @@ module.exports = function (RED) {
                     return done();
                 }
 
-                msg.payload = result.text;
+                msg.payload = withLogins(result.text, info);
                 if (lateApproval) delete msg.approval;
                 msg.agent = Object.assign(info, { stepLimitReached: result.stepLimitReached, durationMs: Date.now() - started });
                 send([msg, null, null, null]);
@@ -372,8 +409,9 @@ module.exports = function (RED) {
                 } else {
                     // Answered on the output, so an MCP caller hears the reason instead of a timeout.
                     node.warn(reason);
-                    msg.payload = 'The agent could not answer: ' + reason;
-                    msg.agent = { id: node.id, name, sessionId: conversationId, error: reason, durationMs: Date.now() - started };
+                    const failed = { id: node.id, name, sessionId: conversationId, error: reason, durationMs: Date.now() - started };
+                    msg.payload = withLogins('The agent could not answer: ' + reason, failed);
+                    msg.agent = failed;
                     send([msg, null, null, null]);
                     done();
                 }
@@ -395,6 +433,8 @@ module.exports = function (RED) {
 };
 
 module.exports.inputText = inputText;
+module.exports.progressLine = progressLine;
+module.exports.channelFields = channelFields;
 module.exports.chain = chain;
 module.exports.dispatchRole = dispatchRole;
 module.exports.APPROVAL_PORT = APPROVAL_PORT;

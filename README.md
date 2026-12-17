@@ -61,7 +61,15 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   whoever answered, and lets the thread's next turn go.
 - **LLM-Agent** (`ftb-agent`): instructions and limits. It keeps no memory of its own.
   - Output 1 is the answer, with the incoming message passed through.
-  - Output 2 sends one progress message per tool call, without arguments.
+  - Output 2 sends a status line per tool call, without arguments: `payload` is the line,
+    `msg.progress` is `{ step, label, tool, source, note }` (before 0.14.0 that object was the
+    payload). The line is what the model wrote beside its tool calls, or "Använder <tool>" /
+    "Using <tool>" after `msg.conversation.language`; tool search gives none, and the same line
+    goes once per run. The message carries the turn's channel fields (`msg.spectrum` and the like,
+    copied) but not `conversation`, `context`, `parts` or `dispatch`, so a link to the channel's
+    out node can show the lines while the agent works (spectrum's Spectrum Out: *Status lines*).
+    Ask for the line in the channel's instruction, for example "When you call tools, write a
+    short line about what you are doing."
   - Output 3, *tools & skills*, is never sent on. Wire it to MCP Client, Skill and Knowledge nodes.
   - Output 4, *approval*, sends a request for each call that waits for a person (below).
 
@@ -174,6 +182,37 @@ APIs. The agent then acts with the access granted to it, not with that of whoeve
 - Tokens are kept in memory, asked for again 60 s before they expire and once on a 401. There is no
   refresh token and nothing is written to disk. *Fetch tools* shows whom the token is for, its
   scope and how long it lasts.
+
+### OAuth as a person
+
+*Auth: OAuth (a person's login)* is for servers that let people in and not agents: an allowlist of
+accounts, or data per account, where an agent's own identity gets refused or sees an empty
+database. One person logs in once, with the device authorization grant (RFC 8628), and the node
+refreshes the token from then on. The Agent identity is then only the OAuth client: in the
+authorization server, a confidential client with device code allowed and the servers' scopes
+granted as user access.
+
+- **One login is one person at one server.** Pocket ID ignores `resource` on refresh (measured), so
+  a person who uses three servers has three MCP Clients and logs in three times.
+- **Scope** is the server's own (`mcp:inbox`); `openid offline_access` is added.
+- **Person** is the name the conversation gives the caller (`peggy`, from `msg.spectrum.person`),
+  **Their sub** the person's id at the authorization server (`${ENV}` allowed).
+- **The link goes where the question came from.** When a tool needs the login and the one asking
+  is the person (by name, or by sub for MCP callers), the agent ends its answer with a line holding
+  the link, the code and how long it holds — written by the node, not the model, so it arrives
+  whole in any channel. Anyone else is told the person has to log in, with no link. A delegated
+  task leaves the line to the agent that sums up. `msg.agent.logins` says what was offered.
+- **A login made with another account is thrown away**: the token's `sub` has to be the person's.
+- Without anyone asking — the node's status, a scheduled run without a conversation — nobody is
+  asked to log in: the status turns red, and the answer says the person has to log in.
+- *Log in* in the editor shows the link and code for the person to open on their own phone, and
+  the status follows the login. *Log out* forgets it.
+- The refresh token rotates on every refresh; the new one is written at once, and only one refresh
+  is in flight. It is kept in `.ftb-agents-tokens.json` in Node-RED's user directory, encrypted
+  (AES-256-GCM) with the credential secret, mode 0600, written atomically; Node-RED's own
+  credentials are only saved at a deploy, which a rotating token cannot wait for. Without a
+  `credentialSecret` in the settings, a key file of its own is made beside it. The access token
+  is kept in memory. Neither is ever logged or put in a message.
 
 ### Tools and skills
 
@@ -347,8 +386,12 @@ MCP In ─▶ [Dispatcher] ┼─ 2 Docker ───▶ [Docker]   ─┬──�
   skips the Join and the summing up (`msg.dispatch.agent.fromTask`). In *several specialists* a
   single task stays a task, because that flow may have no path for a handoff answer.
 - **Other**: when no specialist is needed, the model chooses *other* and the same message leaves
-  on output 1, untouched, for a general agent. *other* stands first in the route list, with a fixed name; its description says what that agent
-  handles.
+  on output 1, untouched, for a general agent. *other* stands first in the route list, with a fixed
+  name; its description says what that agent handles. Since 0.12.0 it is a route for tasks too:
+  beside the specialists' tasks the model can give *other* a task for a part none of them covers
+  (news for a general agent with web search). That task leaves on output 1 with `msg.parts`, so the
+  general agent's answer must reach the Join as well. *other* is offered last, as the default, and a
+  task for *other* alone in *the model chooses* is the question as asked.
   The model must call a tool (`tool_choice: required`), so the routing call writes no answer and
   stays short: 1.0–1.6 s for a handoff on haven. A question for other costs that second on top of
   the general agent's answer (3.8–5.6 s in all, against 2.8–5.4 s when 0.7 answered itself).
@@ -375,8 +418,8 @@ MCP In ─▶ [Dispatcher] ┼─ 2 Docker ───▶ [Docker]   ─┬──�
   run needs.
 - **Approving some of the calls of a round** and not others, and MCP elicitation as a third way
   to ask.
-- **OAuth with a person's login** (authorization code) in MCP Client, for servers without
-  machine-to-machine access. The agent's own identity (client credentials) is in.
+- **A person's login with authorization code and a callback** (and dynamic client registration),
+  for authorization servers without device authorization. Device code is in.
 - **Skills from SKILL.md files, and tools per skill** (offered only once the skill is loaded).
   Skill nodes hold their text themselves for now.
 - **Streaming** of the answer.

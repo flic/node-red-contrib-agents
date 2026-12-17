@@ -92,6 +92,11 @@
     <p>When no specialist is needed, the model chooses <strong>other</strong>: the same message leaves on
     output 1, untouched. It is the first route in the list, fixed: its description says what that output
     handles, and the model chooses by it. The model must choose (tool choice <code>required</code>), so it writes no answer of its own.</p>
+    <p>Other is also a route for tasks: beside the specialists' tasks the model can give other a task for a
+    part none of them covers — news for a general agent with web search, say. That task leaves on output 1
+    with <code>msg.parts</code> like the others, so the general agent's answer must reach the Join too; a
+    message without parts passes a Join's switch untouched. Other is offered last, as the default, and a
+    task for other alone in <em>the model chooses</em> is the question as asked.</p>
     <p>When routing fails — a timeout, a model error, a choice that names no route — the question goes to
     other with a warning (<code>msg.dispatch.agent.fallback</code>), unless <strong>On error</strong>
     raises it to a Catch node. A message that has already passed the dispatcher is always an error.</p>

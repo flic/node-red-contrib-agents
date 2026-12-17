@@ -117,7 +117,16 @@
                 <code>durationMs</code>, and <code>error</code> when it failed.</dd>
             </dl>
         </li>
-        <li>Progress: one message per tool call, <code>{ label, tool, step }</code>, without arguments.</li>
+        <li>Progress: a status line per tool call, without arguments.
+            <dl class="message-properties">
+                <dt>payload <span class="property-type">string</span></dt>
+                <dd>The line the model wrote beside its tool calls, or "Använder &lt;tool&gt;" / "Using
+                &lt;tool&gt;" after <code>msg.conversation.language</code>. The same line goes once per run.</dd>
+                <dt>progress <span class="property-type">object</span></dt>
+                <dd><code>{ step, label, tool, source, note }</code> (the payload before 0.14.0).</dd>
+            </dl>
+            The turn's channel fields (<code>msg.spectrum</code> and the like) come along, copied;
+            <code>conversation</code>, <code>context</code>, <code>parts</code> and <code>dispatch</code> do not.</li>
         <li>Tools &amp; skills: never sent on. Wire it to MCP Client and Skill nodes.</li>
         <li>Approval: a call that waits for a person (see <em>Confirmation</em>).
             <dl class="message-properties">
