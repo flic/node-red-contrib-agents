@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert');
-const { runAgent, progressLabel, NOT_APPROVED } = require('../lib/agent-loop');
+const { runAgent, progressLabel, NOT_APPROVED, OPEN_WORLD_NOTE } = require('../lib/agent-loop');
 
 const toolCall = (id, name, args) => ({ id, type: 'function', function: { name, arguments: typeof args === 'string' ? args : JSON.stringify(args) } });
 
@@ -79,6 +79,22 @@ describe('lib/agent-loop', function () {
         assert.match(tools[0], /not valid JSON/);
         assert.strictEqual(tools[1], 'Tool error: ECONNRESET');
         assert.deepStrictEqual(r.toolCalls.map(t => t.ok), [false, false]);
+    });
+
+    it('puts the note before an answer from the open world, not before one from a closed system or an error', async function () {
+        const chat = scripted([
+            { role: 'assistant', tool_calls: [toolCall('1', 'get', {}), toolCall('2', 'slow', {})] },
+            { role: 'assistant', tool_calls: [toolCall('3', 'get', {})] },
+            { role: 'assistant', content: 'done' }
+        ]);
+        let n = 0;
+        const ts = Object.assign(toolset(async name => (++n === 3
+            ? { isError: true, content: [{ type: 'text', text: 'boom' }] }
+            : { content: [{ type: 'text', text: 'from ' + name }] })), { openWorld: new Set(['get']) });
+        await runAgent({ chat, input: 'q', toolset: ts });
+        assert.deepStrictEqual(chat.seen[1].messages.filter(m => m.role === 'tool').map(m => m.content),
+            [OPEN_WORLD_NOTE + 'from get', 'from slow']);
+        assert.strictEqual(chat.seen[2].messages.filter(m => m.role === 'tool')[2].content, 'Tool error: boom');
     });
 
     it('caps a long result before the model sees it', async function () {

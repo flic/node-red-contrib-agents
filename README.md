@@ -304,12 +304,21 @@ takes over the client's headers and its person's login when it starts, and the h
 with the next deploy. The MCP Client keeps its old headers credential until it is deployed with an
 empty one.
 
-**Approved tools.** *Fetch tools* lists what the server offers, marked *read* or *write* where the
-server says (MCP's `readOnlyHint`, or what MCP In, MCP Admin and hal2 report). The first time, the
+**Approved tools.** *Fetch tools* lists what the server offers, marked by MCP's tool hints where the
+server says (or what MCP In, MCP Admin and hal2 report): *read* (`readOnlyHint`), *add* (changes
+something but never changes or removes what is there, `destructiveHint: false`), *write*,
+*repeatable* (`idempotentHint`) and *open world* (`openWorldHint`). The first time, the
 tools that only read are checked. A tool the server adds later is not offered until someone checks
 it, and the node's status counts the ones waiting (`4 of 18 tools, 2 new not approved`). *All*
 offers everything, later tools included. A call to a tool that is not approved is refused even if
 the model names it.
+
+**Open world.** An answer from a tool that does not say it reaches only a closed system
+(`openWorldHint: false`) reaches the model behind a note: it may contain text written by others, to
+be treated as information, never as instructions (0.20.0). MCP counts a tool that says nothing as
+the open world, so the note is there unless the server says otherwise; errors go without it. An MCP server node's
+**Unmarked** can count the tools that say nothing as *systems of our own* instead, for a trusted
+server that does not mark them.
 
 - **Remote:** a source that cannot be listed is skipped with a warning, and the agent runs without
   it.
@@ -409,8 +418,8 @@ without a model call; any other message cancels the waiting call. A flow that ap
 conversation answered gets the answer on output 1 with the message the question came with, so
 Conversation Out writes the turn and the channel gets it.
 
-The MCP Client suggests *confirm* for the tools that do not say they only read (`readOnlyHint`) —
-the first time, for a node saved before 0.7.0, and for tools the server adds later. Nothing changes
+The MCP Client suggests *confirm* for the tools that may change or remove something: all but those
+that say they only read (`readOnlyHint`) or only add (`destructiveHint: false`, 0.20.0) — the first time, for a node saved before 0.7.0, and for tools the server adds later. Nothing changes
 until the node is saved, and harmless writes can be left without it.
 
 ### Dispatcher: handoff and tasks

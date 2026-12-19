@@ -2,7 +2,7 @@
 
 const assert = require('node:assert');
 const { createAccess, defaultAllow, defaultConfirm, statusText, normalize } = require('../lib/tool-access');
-const { readOnlyOf, localSource, withAccess } = require('../lib/tool-source');
+const { readOnlyOf, describeTool, mayDestroy, opensWorld, localSource, withAccess, withClosedWorld } = require('../lib/tool-source');
 
 const tools = names => names.map(name => ({ name }));
 
@@ -36,6 +36,9 @@ describe('lib/tool-access', function () {
         assert.strictEqual(a.confirm('r'), false);
         assert.strictEqual(statusText(a.summarize(tools(['r', 'w', 'x']))), '2 of 3 tools, 1 confirmed');
         assert.deepStrictEqual(defaultConfirm([{ name: 'r', readOnly: true }, { name: 'w', readOnly: false }, { name: 'u' }]), ['w', 'u']);
+        // 0.20.0: a tool that says it only adds is not suggested; one that changes or removes is
+        assert.deepStrictEqual(defaultConfirm([{ name: 'add', readOnly: false, destructive: false },
+            { name: 'del', readOnly: false, destructive: true }]), ['del']);
         // a node saved before 0.7.0 confirms nothing
         assert.strictEqual(createAccess({ allow: ['w'], known: ['w'] }).confirm('w'), false);
     });
@@ -47,6 +50,25 @@ describe('lib/tool-source', function () {
         assert.strictEqual(readOnlyOf({ readOnly: false }), false);
         assert.strictEqual(readOnlyOf({ access: 'read' }), true);
         assert.strictEqual(readOnlyOf({}), undefined);
+    });
+
+    it('carries MCP\'s other hints from annotations or provider metadata, and reads MCP\'s defaults when unsaid', function () {
+        const remote = describeTool({ name: 'r', annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } });
+        assert.deepStrictEqual(remote, { name: 'r', description: '', inputSchema: undefined, readOnly: false, destructive: false, idempotent: true, openWorld: false });
+        const local = describeTool({ name: 'l', readOnly: false, destructive: true, openWorld: true });
+        assert.deepStrictEqual([local.destructive, local.idempotent, local.openWorld], [true, undefined, true]);
+        assert.deepStrictEqual([mayDestroy(remote), mayDestroy(local), mayDestroy({ name: 'q' }), mayDestroy({ readOnly: true })],
+            [false, true, true, false]);
+        assert.deepStrictEqual([opensWorld(remote), opensWorld(local), opensWorld({ name: 'q' })], [false, true, true]);
+    });
+
+    it('counts unmarked tools as a closed system when the server node says so, and keeps what a tool says', async function () {
+        const source = { label: 'x', instructions: async () => 'i', call: async () => ({ content: [] }),
+            list: async () => [{ name: 'quiet' }, { name: 'web', openWorld: true }, { name: 'own', openWorld: false }] };
+        const closed = withClosedWorld(source);
+        assert.deepStrictEqual((await closed.list()).map(t => [t.name, t.openWorld]), [['quiet', false], ['web', true], ['own', false]]);
+        assert.strictEqual(await closed.instructions(), 'i');
+        assert.strictEqual(closed.label, 'x');
     });
 
     it('calls a local provider with the claims and turns its envelope into an MCP result', async function () {

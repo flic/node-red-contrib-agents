@@ -53,7 +53,7 @@
             <span class="ftb-agent-mcp-use-links"><a href="#" id="ftb-agent-mcp-read">reading ones</a> ·
             <a href="#" id="ftb-agent-mcp-allnone">all / none</a> ·</span>
             <a href="#" id="ftb-agent-mcp-always">always: all / none</a> ·
-            <a href="#" id="ftb-agent-mcp-confirm">confirm: writing ones</a>
+            <a href="#" id="ftb-agent-mcp-confirm">confirm: changing ones</a>
         </span>
     </div>
     <div class="form-row">
@@ -81,18 +81,27 @@
     <code>4 of 18 tools, 2 new not approved</code>. <em>All</em> offers every tool, later ones
     included: the <em>use</em> column is then greyed out and checked, and the choices made in it
     come back if the node is set to <em>approved ones only</em> again.</p>
-    <p>A server that does not say which tools only read (MCP's <code>readOnlyHint</code>) shows
-    neither mark, and every tool counts as writing: none is checked the first time, and all are
-    suggested for <em>confirm</em>.</p>
+    <p>The marks are the server's MCP tool hints: <em>read</em> (<code>readOnlyHint</code>),
+    <em>add</em> for a tool that changes something but never changes or removes what is there
+    (<code>destructiveHint: false</code>), <em>write</em> for one that may, <em>repeatable</em> when
+    the same call twice makes no further difference (<code>idempotentHint</code>), and <em>open
+    world</em> when its answers can carry text others wrote, such as web pages or mail
+    (<code>openWorldHint</code>). A server that does not say which tools only read shows no mark,
+    and every tool counts as writing: none is checked the first time, and all are suggested for
+    <em>confirm</em>.</p>
+    <p>An answer from a tool that does not say it reaches only a closed system
+    (<code>openWorldHint: false</code>) reaches the model behind a note: it may contain text written
+    by others, to be treated as information, never as instructions. MCP counts a tool that says
+    nothing as the open world.</p>
     <p><strong>Always</strong>: for an agent with tool search on, these tools are shown to the model
     from the start; the others it finds with <code>search_tools</code>. Without tool search the
     column does nothing. <em>always: all / none</em> makes a small server always present.</p>
     <p><strong>Confirm</strong>: a person approves each call before it is made (see the LLM-Agent's
     help, <em>Confirmation</em>). It guards against instructions hidden in what the agent reads. The
-    tools that do not say they only read are suggested — the first time, for a node saved before this
-    column existed, and for tools the server adds later — and nothing changes until the node is
-    saved. <em>confirm: writing ones</em> suggests them again. Leave it off for harmless writes the
-    agent should just make.</p>
+    tools that may change or remove something are suggested — all but those marked <em>read</em> or
+    <em>add</em> — the first time, for a node saved before this column existed, and for tools the
+    server adds later, and nothing changes until the node is saved. <em>confirm: changing ones</em>
+    suggests them again. Leave it off for harmless writes the agent should just make.</p>
     <p><strong>Tool prefix</strong>: put before each tool's name with <code>__</code>, so the model
     can tell servers with the same tools apart: <code>nodered_hemma__list_flows</code> and
     <code>nodered_landet__list_flows</code>. The server is called with the tool's own name, and the
@@ -194,6 +203,13 @@
         <label for="node-config-input-cacheSeconds" style="width:auto; margin-left:12px;">Cache list (s)</label>
         <input type="text" id="node-config-input-cacheSeconds" style="width:60px">
     </div>
+    <div class="form-row">
+        <label for="node-config-input-unsaidWorld"><i class="fa fa-globe"></i> Unmarked</label>
+        <select id="node-config-input-unsaidWorld" style="width:70%">
+            <option value="">tools count as the open world (MCP's default)</option>
+            <option value="closed">tools count as systems of our own</option>
+        </select>
+    </div>
 </script>
 
 <script type="text/html" data-help-name="ftb-agent-mcp-server">
@@ -250,6 +266,12 @@
         <code>.ftb-agents-tokens.json</code> in Node-RED's user directory, with the credential
         secret, and is never logged or put in a message. <strong>Log out</strong> forgets it.</p></dd>
     </dl>
+
+    <h3>Unmarked tools</h3>
+    <p>What a tool that does not say where it reaches (MCP's <code>openWorldHint</code>) counts as. MCP's
+    default is the open world: its answers reach the model behind a note that they may contain text
+    written by others. Choose <em>systems of our own</em> for a server you trust whose tools say
+    nothing, such as an older server of your own; a tool that does say keeps what it says.</p>
 
     <h3>Whose identity</h3>
     <p>Headers and a person's login belong to the server: every agent using it connects with them.
@@ -429,6 +451,8 @@
             $('#ftb-agent-mcp-mode').val(access.mode === 'all' ? 'all' : 'approved');
 
             const out = $('#ftb-agent-mcp-tools');
+            // As lib/tool-source mayDestroy: all but the tools that say they only read or only add.
+            const mayDestroy = t => !!t && t.readOnly !== true && t.destructive !== false;
             function render(tools) {
                 shown = tools;
                 out.empty();
@@ -440,7 +464,8 @@
                 const table = $('<table style="width:100%; border-collapse:collapse;">').appendTo(out);
                 // A node saved before confirm existed, and tools seen for the first time, get the suggestion.
                 const confirm = new Set(access.confirm || []);
-                const suggest = t => t.readOnly !== true;
+                // 0.20.0: what may change or remove something; a tool that says it only adds is not suggested.
+                const suggest = mayDestroy;
                 const confirmed = t => (!Array.isArray(access.confirm) || first || !known.has(t.name)) ? suggest(t) : confirm.has(t.name);
                 $('<tr style="opacity:0.7; font-size:11px;">').append($('<td>').text('use'), $('<td>').text('always'),
                     $('<td>').text('confirm'), $('<td>'))
@@ -461,7 +486,10 @@
                     const cell = $('<td style="padding:2px 0 4px 4px;">').appendTo(row);
                     cell.append($('<code>').text(t.name));
                     if (t.readOnly === true) cell.append(badge('read', '#3a7'));
+                    else if (t.readOnly === false && t.destructive === false) cell.append(badge('add', '#a83'));
                     else if (t.readOnly === false) cell.append(badge('write', '#c63'));
+                    if (t.readOnly === false && t.idempotent === true) cell.append(badge('repeatable', '#888'));
+                    if (t.openWorld === true) cell.append(badge('open world', '#77a'));
                     if (!first && !known.has(t.name)) cell.append(badge('new', '#36c'));
                     if (t.description) cell.append($('<div style="opacity:0.75;">').text(String(t.description).slice(0, 160)));
                 });
@@ -529,7 +557,7 @@
                 e.preventDefault();
                 $('.ftb-agent-mcp-confirm').each(function () {
                     const t = (shown || []).find(x => x.name === $(this).attr('data-name'));
-                    $(this).prop('checked', !!(t && t.readOnly !== true));
+                    $(this).prop('checked', mayDestroy(t));
                 });
             });
             $('#ftb-agent-mcp-always').on('click', function (e) {
@@ -581,6 +609,8 @@
             personSub:      { value: '', validate: function (v) { return this.connection === 'local' || this.auth !== 'user' || !!String(v || '').trim(); } },
             timeout:        { value: '60', validate: v => v === '' || /^\d+$/.test(v) },
             cacheSeconds:   { value: '300', validate: v => v === '' || /^\d+$/.test(v) },
+            // 0.20.0: what a tool that says nothing about openWorldHint counts as ('' the open world).
+            unsaidWorld:    { value: '' },
             // The MCP Client this server was taken out of in 0.19.0's move, whose headers and login it
             // took over; kept, does no harm.
             movedFrom:      { value: '' }

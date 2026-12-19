@@ -6,6 +6,9 @@
 const assert = require('node:assert');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+// A tool that does not say where it reaches counts as the open world (MCP's default), so its answer
+// reaches the model behind this note.
+const { OPEN_WORLD_NOTE } = require('../lib/agent-loop');
 
 const AGENT = path.join(__dirname, '..', 'nodes', 'agent.js');
 const AGENT_MCP = path.join(__dirname, '..', 'nodes', 'agent-mcp.js');
@@ -390,7 +393,7 @@ describe('ftb-agent node', function () {
         const { msg } = await run(node, { payload: 'q' });
         assert.strictEqual(msg.payload, 'ok');
         assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['a_tool', 'b_tool']);
-        assert.strictEqual(m.seen[1].messages.find(x => x.role === 'tool').content, 'from b_tool');
+        assert.strictEqual(m.seen[1].messages.find(x => x.role === 'tool').content, OPEN_WORLD_NOTE + 'from b_tool');
     });
 
     it('lists wired skills after the instructions and loads one with load_skill', async function () {
@@ -593,7 +596,7 @@ describe('ftb-agent node', function () {
         createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', access: { mode: 'all' } });
         node = createAgent(RED, {});
         const { msg } = await run(node, { payload: 'start' });
-        assert.match(msg.payload, /^done: Refused: agent "test" is already part of this call chain/);
+        assert.ok(msg.payload.startsWith('done: ' + OPEN_WORLD_NOTE + 'Refused: agent "test" is already part of this call chain'), msg.payload);
         assert.strictEqual(m.seen.length, 2);
     });
 
@@ -1156,7 +1159,7 @@ describe('ftb-agent confirmation', function () {
         assert.strictEqual(second.agent.resumed.approved, true);
         assert.deepStrictEqual(calls, [['restart', { name: 'web' }]]);
         assert.deepStrictEqual(m.seen[1].messages.map(x => x.role), ['system', 'user', 'assistant', 'tool']);
-        assert.strictEqual(m.seen[1].messages[3].content, 'restart ok');
+        assert.strictEqual(m.seen[1].messages[3].content, OPEN_WORLD_NOTE + 'restart ok');
         const entry = RED.globalData.get('ftb-agents:conversation:alice:s');
         assert.deepStrictEqual(entry.messages.map(x => x.content), ['restart web', 'Restarted.']);
         assert.strictEqual(entry.pending, undefined);

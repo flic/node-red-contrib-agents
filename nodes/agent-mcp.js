@@ -13,7 +13,7 @@
 // The MCP Client holds what an agent gets from it: the approved tools (lib/tool-access.js), the
 // prefix, and the server's instructions with a text of its own (lib/server-instructions.js).
 
-const { localSource, withAccess } = require('../lib/tool-source');
+const { localSource, withAccess, withClosedWorld } = require('../lib/tool-source');
 const { createAccess, statusText } = require('../lib/tool-access');
 const { createTokenStore } = require('../lib/token-store');
 const { createRemoteConnection, parseHeaders } = require('../lib/remote-connection');
@@ -117,6 +117,9 @@ module.exports = function (RED) {
             }
         }
 
+        // Unmarked tools as the node says: the open world (MCP's default) or systems of our own.
+        const world = s => (config.unsaidWorld === 'closed' ? withClosedWorld(s) : s);
+
         // The connection for an agent with identity `agentIdentity` (an Agent identity node's id).
         // Throws when there is none to be had; the MCP Client shows the reason.
         node.connectionFor = (agentIdentity) => {
@@ -124,7 +127,7 @@ module.exports = function (RED) {
                 if (!config.provider) throw new Error('No MCP server chosen in ' + label);
                 if (!conns.has('')) {
                     const s = localSource(() => RED.nodes.getNode(config.provider), label);
-                    conns.set('', { source: s, served: s });
+                    conns.set('', { source: world(s), served: s });
                 }
                 return conns.get('');
             }
@@ -139,6 +142,7 @@ module.exports = function (RED) {
                 RED, owner: node, config, label, identity, tokens, key: node.id,
                 onLogin: s => { for (const h of [...loginListeners]) h(s); }
             });
+            c.source = world(c.source);
             conns.set(key, c);
             return c;
         };
