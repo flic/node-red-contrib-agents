@@ -27,23 +27,25 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   max tokens, retries. *Send caller metadata* adds the agent, correlation id and client to
   LiteLLM's spend logs (`metadata.spend_logs_metadata`), and tags the call `agent:<name>`. It is off by default, because OpenAI itself refuses `metadata` on calls that are
   not stored.
-- **MCP Client** (`ftb-agent-mcp`): the tools of one MCP server, for the agents wired to its input.
-  Nothing is sent to it; the wire is the configuration.
+- **MCP server** (`ftb-agent-mcp-server`, config, 0.18.0): one MCP server and the connection to it,
+  shared by the MCP Clients that use it.
   - *Connection: Node-RED* — an MCP server in this Node-RED, called in-process without a token:
     an MCP Server or MCP Admin node of node-red-contrib-mcp-server, or a hal2 event handler.
   - *Connection: Remote* — a server over Streamable HTTP. **Headers** is a list, as in the http
     request node, with `Authorization` ready in a new node. Each value is a credential (hidden) or an
     environment variable; in a credential, `${NAME}` is replaced by the environment variable `NAME`
     (`Bearer ${MCP_KEY}`). The list is stored as the node's credential, never in the flow. Or
-    **OAuth** with the agent's own identity (below).
-    - Since 0.15.0 the credential is of type text instead of password, so the editor can show the
-      rows again; it is still encrypted on disk and the values are shown hidden. Nodes saved before
-      keep their headers as they are.
+    **OAuth** with an agent identity, the server's own or the asking agent's, or as a person (below).
+- **MCP Client** (`ftb-agent-mcp`): the tools of one MCP server, for the agents wired to its input.
+  Nothing is sent to it; the wire is the configuration. Its **Server** is an MCP server node
+  (required since 0.19.0).
   - **Tools**: the approved ones only (default), or all. **Always**: shown to the model even when
     the agent uses tool search. **Confirm**: a person approves each call first (below).
   - **Tool prefix**: put before each tool name with `__`, so the model can tell servers with the
     same tools apart (`nodered_hemma__list_flows`, `nodered_landet__list_flows`). The server is
     called with the tool's own name, and the approved list uses the own names too.
+  - **Instructions**: the server's instructions and a text of the node's own, in the prompt
+    (default) or as a skill (below).
   - Tools only: no resources, prompts, sampling or server requests.
 - **Agent identity** (`ftb-agent-identity`, config): the agent's own OAuth client — issuer, client
   id and secret (credentials, `${NAME}` allowed) — for MCP Clients with *Auth: OAuth*. One per
@@ -84,7 +86,7 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
    - Base URL `http://litellm:4000/v1`.
    - The model.
    - A LiteLLM key for this agent alone, so its cost is booked per agent.
-2. **MCP Client**, connection *Remote*:
+2. **MCP Client**, with a new **MCP server**, connection *Remote*:
    - URL `http://litellm:4000/mcp/`.
    - Auth *headers*: a row with the name `x-litellm-api-key` (other) and the value `Bearer ${AGENT_KEY}`.
    - Deploy, *Fetch tools*, and check `mcp_tool_search` and `mcp_tool_call`.
@@ -136,7 +138,7 @@ list was over 200 000 tokens when we measured it. A round on haven with twenty p
 - The node fills the placeholders at the start of each run. This is not Node-RED's Mustache, and
   `msg` properties are not available.
 - Placeholders: `{{now}}` (`2026-12-07 14:05`), `{{date}}`, `{{time}}`, `{{weekday}}`,
-  `{{timezone}}`, `{{user}}` (the caller's `sub`) and `{{context}}` (`msg.context`: a channel's
+  `{{timezone}}`, `{{user}}` (who asks, see below) and `{{context}}` (`msg.context`: a channel's
   instruction from Conversation In, or knowledge a flow looks up first). Instructions without
   `{{context}}` get the context after them. An unknown placeholder is left as written.
 - Times come from the server clock in the system time zone (`TZ`).
@@ -144,11 +146,16 @@ list was over 200 000 tokens when we measured it. A round on haven with twenty p
   `Current time: Monday 2026-12-07 14:05 (Europe/Stockholm).` Switch it off when the instructions
   use `{{now}}` themselves.
 
-**The caller's identity.** With *Expose claims* on MCP In, `msg.jwtClaims` reaches the agent:
-- `sub` goes to the model endpoint as `user`;
-- `sub` fills `{{user}}`;
-- the claims are passed to local tools;
-- Conversation In keeps memory per `sub`.
+**Who asks.** One name, taken in this order (`lib/identity.js`):
+1. the conversation's caller, `msg.conversation.caller`, as the Conversation config reads it
+   (for example `spectrum.person` from iMessage, `jwtClaims.preferred_username` from MCP);
+2. the token's `preferred_username` (`msg.jwtClaims`, with *Expose claims* on MCP In);
+3. the token's `sub`.
+
+That name goes to the model endpoint as `user`, fills `{{user}}`, and goes to local tools as the
+caller: MCP In puts it in `msg.caller` (mcp-server 3.4 or later), next to `msg.jwtClaims`. Nothing is
+looked up or translated; a flow that wants another name sets the caller. Conversation In keeps memory
+per caller.
 
 **Correlation.** `msg.correlationId` (or `_msgid`) follows the run into the model call's metadata and
 onto the output.
@@ -258,6 +265,44 @@ left out, and two nodes with the same name keep the first; all three with a warn
 status shows the length the last run got. The agent only reads knowledge: it is a view of
 knowledge kept elsewhere, not a notebook the model writes in. Use a persistent context store, so
 the knowledge is there after a restart before the flow that fills it has run.
+
+**The server's instructions (0.17.0, 0.19.0).** An MCP server can say how its tools go together, in
+the `instructions` of its answer to `initialize`. The protocol calls it a hint to the model that
+"MAY be added to the system prompt", and clients such as Claude Code do so. What belongs to the
+tools then comes with them, instead of as a Skill or Knowledge node beside them. An MCP Client adds
+a **text** of its own about the same tools — for a server that gives no instructions, or about how
+they are used here — after the server's, or alone with the server's left out (*Text*). It chooses what the agent does
+with the text:
+- **always in the prompt** (the default since 0.19.0, also for a node saved without a choice): a
+  knowledge block under the node's name, at most 20000 characters;
+- **as a skill:** listed under the skills with *Skill name* and *Use when*, and loaded with `load_skill`
+  when a task needs the tools; for long instructions;
+- **not used:** nothing.
+
+A Skill or Knowledge node with the same name wins over this text. A server without instructions
+adds nothing of its own. Neither does one that cannot be reached or waits for a login, and the run
+waits at most 10 s for it; the node's text still goes. A local server gives its text in-process
+(mcp-server 3.5 `getInstructions`). *Fetch tools* shows the server's text.
+
+**MCP servers and clients (0.18.0, 0.19.0).** An **MCP server** config node holds one server — in
+this Node-RED, or remote with its URL, credential and timeout — and the connections to it. An MCP
+Client keeps only what is its own: the approved tools, *always* and *confirm*, the prefix and the
+instructions. Agents that need different tools from one server then each get their own small MCP
+Client, wired next to them, instead of sharing one node with long wires across the tab. Headers and
+a person's login belong to the server. With OAuth as an agent identity, the server node chooses
+whose:
+- **the identity of the agent that asks:** the LLM-Agent's *Identity* (an optional field). Each
+  identity gets its own token, MCP session and tool list on the server node, since a server may
+  filter its tools by the token. An agent without an Identity gets the server as unavailable, with
+  the reason, and the MCP Client's status names it;
+- **this identity, for every agent:** as with headers.
+
+*Breaking in 0.19.0:* an MCP Client no longer has a connection of its own. One saved with one turns
+red (*no MCP server node*) until it is given an MCP server node. To move without typing a credential
+or logging in again, give the new server node `movedFrom` (the MCP Client's id) in the flow: it then
+takes over the client's headers and its person's login when it starts, and the headers are written
+with the next deploy. The MCP Client keeps its old headers credential until it is deployed with an
+empty one.
 
 **Approved tools.** *Fetch tools* lists what the server offers, marked *read* or *write* where the
 server says (MCP's `readOnlyHint`, or what MCP In, MCP Admin and hal2 report). The first time, the

@@ -17,6 +17,7 @@
 // other message cancels it, and is routed as usual.
 
 const crypto = require('node:crypto');
+const { whoAsks } = require('../lib/identity');
 const { routingTools, routingPrompt, decide } = require('../lib/dispatch');
 const { buildSystemPrompt } = require('../lib/template');
 const { inputText } = require('./agent');
@@ -50,6 +51,8 @@ module.exports = function (RED) {
         node.on('input', async function (msg, send, done) {
             const started = Date.now();
             const claims = msg.jwtClaims || null;
+            // Who asks (lib/identity.js): the conversation's caller, else the token's name.
+            const asking = whoAsks(msg.conversation && typeof msg.conversation === 'object' ? msg.conversation.caller : undefined, claims);
             const correlationId = msg.correlationId || msg._msgid;
             msg.correlationId = correlationId;
             const out = new Array(outputs).fill(null);
@@ -111,14 +114,14 @@ module.exports = function (RED) {
                 }
 
                 const system = buildSystemPrompt(config.instructions || '', {
-                    user: claims && claims.sub, context: msg.context, prefixTime: config.prefixTime !== false
+                    user: asking, context: msg.context, prefixTime: config.prefixTime !== false
                 }) + routingPrompt(routing);
                 const messages = [{ role: 'system', content: system }, ...history, { role: 'user', content: input }];
                 const res = await model.chat({
                     messages,
                     tools: routing.tools.length ? routing.tools : undefined,
                     toolChoice: 'required',
-                    user: claims && claims.sub,
+                    user: asking,
                     metadata: { agent: name, correlation_id: String(correlationId || ''),
                         ...(claims && claims.client_id ? { client: String(claims.client_id) } : {}) },
                     signal: ctrl.signal

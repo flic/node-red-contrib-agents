@@ -20,6 +20,21 @@ function server(methods, opts) {
 }
 
 describe('lib/mcp-client', function () {
+    it('answers the instructions of the initialize answer, initializing once, and an empty string without them', async function () {
+        const fetch = fakeFetch(call => {
+            const { method, id } = call.body;
+            if (method === 'initialize') return json({ jsonrpc: '2.0', id, result: { protocolVersion: '2025-06-18', serverInfo: { name: 's' }, instructions: 'Use a first.' } });
+            if (method === 'notifications/initialized') return new Response(null, { status: 202 });
+            return json({ jsonrpc: '2.0', id, result: { tools: [{ name: 'a' }] } });
+        });
+        const client = createMcpClient({ url: 'http://s/mcp', fetch });
+        assert.strictEqual(await client.instructions(), 'Use a first.');
+        await client.listTools();
+        assert.strictEqual(fetch.calls.filter(c => c.body && c.body.method === 'initialize').length, 1);
+        const bare = createMcpClient({ url: 'http://s/mcp', fetch: server({}) });
+        assert.strictEqual(await bare.instructions(), '');
+    });
+
     it('initializes once, then sends the session and protocol version on every request', async function () {
         const fetch = server({
             'tools/list': c => json({ jsonrpc: '2.0', id: c.body.id, result: { tools: [{ name: 'a' }] } }),

@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert');
-const { buildIndex, wiredFrom, wiredNodes } = require('../lib/wiring');
+const { buildIndex, wiredFrom, wiredNodes, agentsWiredTo } = require('../lib/wiring');
 
 describe('lib/wiring', function () {
     it('finds nodes wired from the tools output directly, through junctions and link pairs, in wiring order', function () {
@@ -74,5 +74,18 @@ describe('lib/wiring', function () {
         const plain = { t1: { id: 't1' } };
         const RED2 = { nodes: { eachNode: cb => configs.forEach(cb), getNode: id => plain[id] } };
         assert.deepStrictEqual(wiredNodes(RED2, { id: 'ag' }).map(n => n.id), ['t1']);
+    });
+
+    it('finds the agents whose tools output reaches a node, also through a junction, and not disabled ones', function () {
+        const configs = [
+            { id: 'hemmet', type: 'ftb-agent', identity: 'idH', wires: [[], [], ['t']] },
+            { id: 'media', type: 'ftb-agent', identity: 'idM', wires: [[], [], ['j']] },
+            { id: 'j', type: 'junction', wires: [['t']] },
+            { id: 'off', type: 'ftb-agent', d: true, wires: [[], [], ['t']] },
+            { id: 'other', type: 'ftb-agent', wires: [['t'], [], []] },
+            { id: 't', type: 'ftb-agent-mcp' }
+        ];
+        const RED = { nodes: { eachNode: cb => configs.forEach(cb) } };
+        assert.deepStrictEqual(agentsWiredTo(RED, { id: 't' }).map(a => a.id), ['hemmet', 'media']);
     });
 });

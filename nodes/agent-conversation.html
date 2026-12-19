@@ -84,6 +84,10 @@
     share a memory. Set here, not on Conversation In, because every Conversation In of this
     conversation must read the caller the same way. Missing or empty: <em>anonymous</em>. Notes
     belong to the thread, whoever asks next.</p>
+    <p>The caller is also the name the agents use for who asks: the model endpoint's <code>user</code>,
+    <code>{{user}}</code>, and <code>msg.caller</code> for local tools. <code>jwtClaims.preferred_username</code>
+    gives MCP callers a readable name that matches a chat channel's person, such as
+    <code>spectrum.person</code> from iMessage.</p>
 
     <h3>Per caller and thread</h3>
     <p>The thread is what Conversation In says belongs together: an MCP caller's session, a chat.</p>

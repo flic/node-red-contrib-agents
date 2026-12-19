@@ -180,10 +180,14 @@ describe('lib/conversation', function () {
         assert.ok(!store.data.has('ftb-agents:conversation:peggy:mcp'));
     });
 
-    it('a message without a thread is a turn at once, without memory', async function () {
+    it('a message without a thread is a turn at once, without memory, and keeps the caller', async function () {
         const { turns, conv } = setup({});
         conv.submit({ thread: '', text: 'q', msg: { conversation: { stale: true } }, sub: 'u', emit: m => turns.push(m), event: () => {} });
-        assert.deepStrictEqual(turns.map(m => [m.payload, m.conversation]), [['q', undefined]]);
+        conv.submit({ thread: '', text: 'r', msg: {}, caller: 'fredrik', emit: m => turns.push(m), event: () => {} });
+        assert.deepStrictEqual(turns.map(m => [m.payload, m.conversation]), [
+            ['q', { thread: '', caller: 'u', memory: false, history: [] }],
+            ['r', { thread: '', caller: 'fredrik', memory: false, history: [] }]]);
+        assert.deepStrictEqual(await conv.complete(turns[1]), { written: false, closed: false });
     });
 });
 

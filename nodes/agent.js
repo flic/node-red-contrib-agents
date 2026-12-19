@@ -27,11 +27,13 @@
 
 const crypto = require('node:crypto');
 const { AsyncLocalStorage } = require('node:async_hooks');
+const { whoAsks } = require('../lib/identity');
 const { runAgent, SEARCH_TOOL, toolSearchPrompt } = require('../lib/agent-loop');
 const { buildToolset } = require('../lib/tools');
 const { wiredNodes } = require('../lib/wiring');
 const { collectSkills, skillsPrompt, skillSource } = require('../lib/skills');
 const { collectKnowledge, knowledgePrompt } = require('../lib/knowledge');
+const { fromServers } = require('../lib/server-instructions');
 const { buildSystemPrompt } = require('../lib/template');
 const { joinedInput } = require('../lib/dispatch');
 const { approvePattern, renderRequest, notMadeNote, isApprovalAnswer } = require('../lib/confirm');
@@ -116,16 +118,27 @@ module.exports = function (RED) {
 
         // What the tools & skills output is wired to, now: tool sources, skills and knowledge (the
         // knowledge nodes' promises, read on every run).
-        const wired = () => {
+        // MCP Clients that pass their server's instructions on (0.17.0) add a skill or a knowledge
+        // block; the nodes' own skills and knowledge come first when two share a name.
+        const wired = async (signal) => {
             const sources = [];
             const skills = [];
             const knowledge = [];
+            const served = [];
+            // Who the tools are asked for: an MCP Client on a server that uses the agent's identity
+            // connects as this agent's Identity (0.18.0).
+            const agentCtx = { identity: config.identity || '', agent: name };
             for (const n of wiredNodes(RED, node)) {
-                if (typeof n.agentToolSource === 'function') sources.push(n.agentToolSource());
+                if (typeof n.agentToolSource === 'function') sources.push(n.agentToolSource(agentCtx));
                 if (typeof n.agentSkill === 'function') skills.push(n.agentSkill());
                 if (typeof n.agentKnowledge === 'function') knowledge.push(n.agentKnowledge());
+                if (typeof n.agentServerInstructions === 'function') served.push(n.agentServerInstructions(signal, agentCtx));
             }
-            return { sources, knowledge, ...collectSkills(skills) };
+            const [read, fromServer] = await Promise.all([Promise.all(knowledge), Promise.all(served)]);
+            const s = fromServers(fromServer);
+            const sk = collectSkills(skills.concat(s.skills));
+            const kn = collectKnowledge(read.concat(s.knowledge));
+            return { sources, skills: sk.skills, blocks: kn.blocks, warnings: [...s.warnings, ...sk.warnings, ...kn.warnings] };
         };
 
         if (!model) {
@@ -158,11 +171,10 @@ module.exports = function (RED) {
         // pending } where pending is set when the conversation has to answer the request.
         async function converse(c) {
             c.shown = new Set();
-            const { sources, skills, knowledge, warnings: skillWarnings } = wired();
-            const { blocks, warnings: knowledgeWarnings } = collectKnowledge(await Promise.all(knowledge));
+            const { sources, skills, blocks, warnings: wiredWarnings } = await wired(c.signal);
             const toolset = await buildToolset(skills.length ? sources.concat(skillSource(skills)) : sources,
                 c.signal, { reserved: [SEARCH_TOOL], ctx: c.toolCtx });
-            toolset.warnings.unshift(...skillWarnings, ...knowledgeWarnings);
+            toolset.warnings.unshift(...wiredWarnings);
             for (const w of toolset.warnings) node.warn(w);
 
             // Tool search: on, or auto when the definitions the model would get are longer than the
@@ -178,7 +190,7 @@ module.exports = function (RED) {
             const context = typeof c.msg.context === 'string' ? c.msg.context.trim()
                 : (c.msg.context === undefined || c.msg.context === null ? '' : JSON.stringify(c.msg.context));
             const system = buildSystemPrompt(instructions, {
-                user: c.claims && c.claims.sub,
+                user: c.toolCtx && c.toolCtx.caller,
                 context: c.msg.context,
                 prefixTime: config.prefixTime !== false
             }) + knowledgePrompt(blocks)
@@ -205,7 +217,7 @@ module.exports = function (RED) {
                     maxSteps,
                     capChars,
                     signal: c.signal,
-                    user: c.claims && c.claims.sub,
+                    user: c.toolCtx && c.toolCtx.caller,
                     metadata: { agent: name, correlation_id: String(c.correlationId || ''),
                         ...(c.claims && c.claims.client_id ? { client: String(c.claims.client_id) } : {}) },
                     ctx: c.toolCtx,
@@ -239,7 +251,7 @@ module.exports = function (RED) {
                 if (c.canPause) late.set(id, { msg: keepFor(c.msg), pending, expiresAt });
                 let approved;
                 if (flow) {
-                    const request = { id, agent: name, agentId: node.id, user: c.claims && c.claims.sub, session: c.conversationId,
+                    const request = { id, agent: name, agentId: node.id, user: c.toolCtx && c.toolCtx.caller, session: c.conversationId,
                         calls, text, expiresAt };
                     c.send([null, null, null, { topic: 'approval', payload: request, approval: request, agent: name,
                         sessionId: c.conversationId, correlationId: c.correlationId }]);
@@ -319,9 +331,10 @@ module.exports = function (RED) {
             // The conversation the turn belongs to, from Conversation In; a delegated task has none.
             const conv = msg.conversation && typeof msg.conversation === 'object' && role !== 'task' ? msg.conversation : null;
             const conversationId = conv ? conv.id : undefined;
-            // Who asks, for tools that answer per person; a delegated task still asks for its caller.
+            // Who asks (lib/identity.js), for the model endpoint's user, {{user}} and tools that answer
+            // per person; a delegated task still asks for its caller.
             const asked = msg.conversation && typeof msg.conversation === 'object' ? msg.conversation : {};
-            const toolCtx = { claims, correlationId, caller: asked.caller };
+            const toolCtx = { claims, correlationId, caller: whoAsks(asked.caller, claims) };
             // Logins the tools found missing (lib/logins.js), one line each at the end of the answer.
             // A delegated task leaves them for the agent that sums up.
             const withLogins = (text, out) => {

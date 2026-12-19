@@ -7,6 +7,10 @@
         <label for="node-input-model"><i class="fa fa-cube"></i> Model</label>
         <input type="text" id="node-input-model">
     </div>
+    <div class="form-row">
+        <label for="node-input-identity"><i class="fa fa-id-badge"></i> Identity</label>
+        <input type="text" id="node-input-identity">
+    </div>
     <div class="form-row" style="margin-bottom:4px;">
         <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
         <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top; margin-left:24px;">
@@ -94,10 +98,11 @@
         <dd>From Conversation In: the session's history, which the agent reads, and a call waiting for
         approval. Without it the agent runs without history — a scheduled flow can call it directly.</dd>
         <dt class="optional">jwtClaims <span class="property-type">object</span></dt>
-        <dd>The caller, as MCP In passes it on with <em>Expose claims</em>. <code>sub</code> goes to the
-        model endpoint as <code>user</code>, to <code>{{user}}</code> in the instructions, and on to
-        local tools. Conversation In keeps memory per <code>sub</code>: one caller cannot read another's
-        session by using its id.</dd>
+        <dd>The caller's token, as MCP In passes it on with <em>Expose claims</em>, passed on to local
+        tools. Who asks is one name: the conversation's caller (<code>msg.conversation.caller</code>, from
+        the Conversation config), otherwise <code>preferred_username</code>, otherwise <code>sub</code>.
+        That name goes to the model endpoint as <code>user</code>, to <code>{{user}}</code>, and to local
+        tools as the caller (MCP In puts it in <code>msg.caller</code>, mcp-server 3.4 or later).</dd>
         <dt class="optional">context <span class="property-type">string | object</span></dt>
         <dd>Filled into <code>{{context}}</code>, or added after the instructions when they have no
         <code>{{context}}</code>: a channel's instruction from Conversation In, or knowledge a flow
@@ -146,7 +151,7 @@
         <dt>{{date}}, {{time}}, {{weekday}}</dt><dd><code>2026-12-07</code>, <code>14:05</code>,
         <code>Monday</code>.</dd>
         <dt>{{timezone}}</dt><dd>The zone the times are in.</dd>
-        <dt>{{user}}</dt><dd>The caller's <code>sub</code>, from <code>msg.jwtClaims</code>.</dd>
+        <dt>{{user}}</dt><dd>Who asks: the conversation's caller, otherwise the token's <code>preferred_username</code> or <code>sub</code>.</dd>
         <dt>{{context}}</dt><dd><code>msg.context</code>, as text.</dd>
     </dl>
     <p>Times come from the server clock in the system time zone (<code>TZ</code> in the container,
@@ -169,6 +174,10 @@
         name and description after the instructions, and loads a skill with the tool
         <code>load_skill</code> when a task matches it.</li>
     </ul>
+    <p><strong>Identity</strong> (optional, 0.18.0): the agent's own OAuth client. An MCP Client on an
+    <em>MCP server</em> node set to use <em>the identity of the agent that asks</em> connects as it, so
+    agents sharing a server each reach it with their own access. Other MCP Clients keep the identity
+    they name themselves.</p>
     <p>Another agent behind MCP In on a local MCP server is a tool like any other, and runs with its
     own model, instructions, tools and skills. An agent that would reach itself that way is refused,
     as is nesting deeper than 5.</p>
@@ -281,6 +290,7 @@
         defaults: {
             name:         { value: '' },
             model:        { value: '', type: 'ftb-agent-model', required: true },
+            identity:     { value: '', type: 'ftb-agent-identity', required: false },
             instructions: { value: '' },
             input:        { value: 'payload' },
             inputType:    { value: 'msg' },

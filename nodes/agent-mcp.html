@@ -1,75 +1,43 @@
 <script type="text/html" data-template-name="ftb-agent-mcp">
     <div class="form-row">
         <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
-        <input type="text" id="node-input-name" placeholder="name">
+        <input type="text" id="node-input-name" placeholder="the server's name">
     </div>
     <div class="form-row">
-        <label for="node-input-connection"><i class="fa fa-plug"></i> Connection</label>
-        <select id="node-input-connection" style="width:70%">
-            <option value="local">Node-RED (this instance)</option>
-            <option value="remote">Remote (HTTP)</option>
-        </select>
+        <label for="node-input-server"><i class="fa fa-server"></i> Server</label>
+        <input type="text" id="node-input-server" style="width:70%">
     </div>
-
-    <div class="form-row ftb-agent-mcp-local">
-        <label for="node-input-provider"><i class="fa fa-server"></i> MCP server</label>
-        <select id="node-input-provider" style="width:70%"></select>
-    </div>
-
-    <div class="form-row ftb-agent-mcp-remote">
-        <label for="node-input-url"><i class="fa fa-globe"></i> URL</label>
-        <input type="text" id="node-input-url" placeholder="http://litellm:4000/mcp/" style="width:70%">
-    </div>
-    <div class="form-row ftb-agent-mcp-remote">
-        <label for="node-input-auth"><i class="fa fa-key"></i> Auth</label>
-        <select id="node-input-auth" style="width:70%">
-            <option value="none">none</option>
-            <option value="headers">headers</option>
-            <option value="oauth">OAuth (agent identity)</option>
-            <option value="user">OAuth (a person's login)</option>
-        </select>
-    </div>
-    <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-oauth">
-        <label for="node-input-identity">&nbsp;&nbsp;Identity</label>
-        <input type="text" id="node-input-identity" style="width:70%">
-    </div>
-    <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-oauth">
-        <label for="node-input-scope">&nbsp;&nbsp;Scope</label>
-        <input type="text" id="node-input-scope" placeholder="what the client is granted" style="width:70%">
-    </div>
-    <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-user">
-        <label for="node-input-person">&nbsp;&nbsp;Person</label>
-        <input type="text" id="node-input-person" placeholder="as the conversation names the caller, e.g. peggy" style="width:70%">
-    </div>
-    <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-user">
-        <label for="node-input-personSub">&nbsp;&nbsp;Their sub</label>
-        <input type="text" id="node-input-personSub" placeholder="the person's id at the authorization server, or ${ENV}" style="width:70%">
-    </div>
-    <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-user">
-        <label>&nbsp;&nbsp;Login</label>
-        <button type="button" class="red-ui-button" id="ftb-agent-mcp-login"><i class="fa fa-sign-in"></i> Log in</button>
-        <button type="button" class="red-ui-button" id="ftb-agent-mcp-logout" style="margin-left:4px;"><i class="fa fa-sign-out"></i> Log out</button>
-        <div id="ftb-agent-mcp-login-state" style="margin:6px 0 0 104px; font-size:12px;"></div>
-    </div>
-    <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-headers" style="margin-bottom:0;">
-        <label><i class="fa fa-list"></i> Headers</label>
-    </div>
-    <div class="form-row ftb-agent-mcp-remote ftb-agent-mcp-headers">
-        <ol id="ftb-agent-mcp-header-list"></ol>
-        <!-- The credential the node reads: the list, written as a JSON object of name → value. -->
-        <input type="hidden" id="node-input-headers">
-    </div>
-    <div class="form-row ftb-agent-mcp-remote">
-        <label for="node-input-timeout"><i class="fa fa-clock-o"></i> Timeout (s)</label>
-        <input type="text" id="node-input-timeout" style="width:60px">
-        <label for="node-input-cacheSeconds" style="width:auto; margin-left:12px;">Cache list (s)</label>
-        <input type="text" id="node-input-cacheSeconds" style="width:60px">
-    </div>
-
     <div class="form-row">
         <label for="node-input-toolPrefix"><i class="fa fa-i-cursor"></i> Tool prefix</label>
         <input type="text" id="node-input-toolPrefix" placeholder="none" style="width:40%">
-        <a href="#" id="ftb-agent-mcp-prefix" style="margin-left:8px;">from name</a>
+        <button type="button" class="red-ui-button" id="ftb-agent-mcp-prefix" style="margin-left:4px;"><i class="fa fa-magic"></i> From name</button>
+    </div>
+    <div class="form-row">
+        <label for="node-input-serverInstructions"><i class="fa fa-book"></i> Instructions</label>
+        <select id="node-input-serverInstructions" style="width:70%">
+            <option value="prompt">always in the prompt</option>
+            <option value="skill">as a skill, loaded when needed</option>
+            <option value="off">not used</option>
+        </select>
+    </div>
+    <div class="form-row ftb-agent-mcp-instr ftb-agent-mcp-instr-skill">
+        <label for="node-input-instructionsName"><i class="fa fa-tag"></i> Skill name</label>
+        <input type="text" id="node-input-instructionsName" placeholder="the node's name" style="width:70%">
+    </div>
+    <div class="form-row ftb-agent-mcp-instr ftb-agent-mcp-instr-skill">
+        <label for="node-input-instructionsDescription"><i class="fa fa-info-circle"></i> Use when</label>
+        <textarea id="node-input-instructionsDescription" rows="3" style="width:70%; resize:vertical;"></textarea>
+    </div>
+    <div class="form-row ftb-agent-mcp-instr">
+        <label for="ftb-agent-mcp-content"><i class="fa fa-file-text-o"></i> Text</label>
+        <select id="ftb-agent-mcp-content" style="width:70%">
+            <option value="both">the server's instructions, followed by the text below</option>
+            <option value="own">only the text below; the server's instructions are left out</option>
+        </select>
+    </div>
+    <div class="form-row ftb-agent-mcp-instr">
+        <textarea id="node-input-ownInstructions" rows="10" style="width:100%; font-family:monospace; font-size:12px; resize:vertical;"
+            placeholder="Optional: more about how these tools are used — when to use which, what to avoid."></textarea>
     </div>
     <div class="form-row">
         <label for="ftb-agent-mcp-mode"><i class="fa fa-check-square-o"></i> Tools</label>
@@ -96,59 +64,14 @@
 <script type="text/html" data-help-name="ftb-agent-mcp">
     <p>The tools of one MCP server, for the LLM-Agents wired to this node. Wire an agent's
     <em>tools &amp; skills</em> output (the third) to this node's input — directly, or through link
-    nodes and junctions. Nothing is ever sent to it: the wire says which agents may use these tools.
-    Several agents can be wired to one node, and two nodes for the same server can give two agents
-    different tools.</p>
-
-    <h3>Connection</h3>
-    <dl class="message-properties">
-        <dt>Node-RED</dt>
-        <dd>An MCP server in this Node-RED, called in-process without a token: an MCP Server or
-        MCP Admin node of <code>node-red-contrib-mcp-server</code>, or a hal2 event handler. The
-        list shows the deployed ones. The servers' claim and scope gates guard their HTTP route; here
-        the approved list is the gate. The caller's <code>msg.jwtClaims</code> reach the tool, so a
-        flow behind MCP In with <em>Expose claims</em> sees who asked.</dd>
-        <dt>Remote</dt>
-        <dd>A server over Streamable HTTP. <strong>Headers</strong> are sent with every request,
-        usually the key: <code>Authorization</code> with <code>Bearer &lt;token&gt;</code>, which a new
-        node has ready. Add a row for each header; the name is one of the usual ones or your own. The
-        value is a <em>credential</em> (hidden, with the eye to show it) or an <em>environment
-        variable</em> (flow, group or process) that holds the whole value. In a credential,
-        <code>${NAME}</code> is replaced by the environment variable, so <code>Bearer ${MCP_KEY}</code>
-        keeps the key outside Node-RED. All of it is stored as the node's credential, never in the
-        flow. <strong>Cache list</strong>: how long the tool list is kept, default 300 s.</dd>
-        <dt>Remote, OAuth</dt>
-        <dd>The agent's own identity (an <strong>Agent identity</strong> config node: a client with a
-        secret) and the client credentials grant. The node reads the server's protected resource
-        metadata, asks the authorization server it names for a token for this server
-        (<code>resource</code>), and asks again before the token expires or when the server answers
-        401. The identity's issuer must be the one the server names, or nothing is sent.
-        <strong>Scope</strong> is usually empty: the token then carries what the client is granted.
-        A scope the client is not granted makes the whole request fail.</dd>
-        <dt>Remote, OAuth as a person</dt>
-        <dd>For a server that lets people in, not agents: an allowlist of accounts, or data per
-        account. One person logs in once, and the node keeps the login and refreshes it. The
-        <strong>identity</strong> is then only the OAuth client (its issuer must offer device
-        authorization, RFC 8628); <strong>Scope</strong> is the server's own scope, e.g.
-        <code>mcp:inbox</code> (<code>openid offline_access</code> is added). One login is one person
-        at one server: a server the person uses three of needs three nodes and three logins.
-        <p><strong>Person</strong> is the name the conversation gives the caller (the Conversation
-        config's <em>caller</em>, e.g. <code>peggy</code> from <code>msg.spectrum.person</code>);
-        <strong>Their sub</strong> is the person's id at the authorization server. Both are guards:</p>
-        <ul>
-            <li>When a tool needs the login and the one asking is the person (by name, or by sub for MCP
-            callers), the agent ends its answer with a line holding the login link and code — written
-            by the node, not the model, and sent where the question came from. Anyone else hears that
-            the person has to log in, without a link.</li>
-            <li>A login made with another account (a token for another sub) is thrown away.</li>
-            <li>Without anyone asking (the node's status, a scheduled run) nobody is asked to log in:
-            the status turns red, and the run's answer says the person has to log in.</li>
-        </ul>
-        <p><strong>Log in</strong> here shows the link and code, for the person to open on their own
-        phone; the status says when they have. The refresh token is kept encrypted in
-        <code>.ftb-agents-tokens.json</code> in Node-RED's user directory, with the credential
-        secret, and is never logged or put in a message. <strong>Log out</strong> forgets it.</p></dd>
-    </dl>
+    nodes and junctions. Nothing is ever sent to it: the wire says which agents may use these tools.</p>
+    <p>The <strong>Server</strong> is an <strong>MCP server</strong> config node: where the server is
+    and how to reach it. This node holds what an agent gets from it: the tools, approvals, prefix and
+    instructions. Several MCP Clients can use one server, so two agents that need different tools from
+    the same server each get a small MCP Client next to them.</p>
+    <p>When the server uses <em>the identity of the agent that asks</em>, the agents wired here use
+    their own Identity; the status names a wired agent without one, and the tools are listed as the
+    first wired agent that has one.</p>
 
     <h3>Tools</h3>
     <p><strong>Fetch tools</strong> lists what the server offers, marked <em>read</em> or
@@ -174,10 +97,172 @@
     can tell servers with the same tools apart: <code>nodered_hemma__list_flows</code> and
     <code>nodered_landet__list_flows</code>. The server is called with the tool's own name, and the
     approved list and <em>Always</em> use the own names too. Letters, digits, <code>_</code> and
-    <code>-</code>, at most 30. <em>from name</em> fills it in from the node's name. Leave it empty for
+    <code>-</code>, at most 30. <strong>From name</strong> fills it in from the node's name. Leave it empty for
     a server whose tools are unique among the agent's sources.</p>
-    <p>A remote server's list uses the deployed connection, so deploy before fetching. A local
-    server's list needs only that server to be deployed.</p>
+    <p><strong>Fetch tools</strong> asks the deployed MCP server node. On a server that uses the
+    identity of the agent that asks, deploy this node wired to an agent first.</p>
+
+    <h3>Instructions</h3>
+    <p>An MCP server can say how its tools go together (<code>instructions</code> in its answer to
+    <code>initialize</code>). The protocol calls it a hint to the model that may be added to the system
+    prompt, and clients such as Claude Code do so. <strong>Fetch tools</strong> shows the text.
+    The text field below <strong>Text</strong> is for more about the same tools — for a server that
+    gives no instructions, or about how they are used here. <strong>Text</strong> says what the agent
+    gets: the server's instructions followed by that text, or that text alone, with the server's
+    instructions left out.</p>
+    <dl class="message-properties">
+        <dt>always in the prompt</dt><dd>A knowledge block under the node's name, in every run. At most
+        20 000 characters. The default, also for a node saved before the choice existed.</dd>
+        <dt>as a skill</dt><dd>The agent's prompt lists a skill by <em>Skill name</em> (the node's name
+        if empty) with <em>Use when</em> as its description, and the model loads the text with
+        <code>load_skill</code> when a task needs the tools. For long instructions. A Skill node with the
+        same name wins.</dd>
+        <dt>not used</dt><dd>Neither the server's instructions nor the text.</dd>
+    </dl>
+    <p>A server that cannot be reached, or waits for a login, adds none of its own, and the run waits
+    at most 10 s for it; the text of this node still goes.</p>
+</script>
+
+<script type="text/html" data-template-name="ftb-agent-mcp-server">
+    <div class="form-row">
+        <label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-config-input-name" placeholder="hal2 Hemma">
+    </div>
+    <div class="form-row">
+        <label for="node-config-input-connection"><i class="fa fa-plug"></i> Connection</label>
+        <select id="node-config-input-connection" style="width:70%">
+            <option value="local">Node-RED (this instance)</option>
+            <option value="remote">Remote (HTTP)</option>
+        </select>
+    </div>
+    <div class="form-row ftb-mcps-local">
+        <label for="node-config-input-provider"><i class="fa fa-server"></i> MCP server</label>
+        <select id="node-config-input-provider" style="width:70%"></select>
+    </div>
+    <div class="form-row ftb-mcps-remote">
+        <label for="node-config-input-url"><i class="fa fa-globe"></i> URL</label>
+        <input type="text" id="node-config-input-url" placeholder="https://mcp.example/mcp" style="width:70%">
+    </div>
+    <div class="form-row ftb-mcps-remote">
+        <label for="node-config-input-auth"><i class="fa fa-key"></i> Auth</label>
+        <select id="node-config-input-auth" style="width:70%">
+            <option value="none">none</option>
+            <option value="headers">headers</option>
+            <option value="oauth">OAuth (agent identity)</option>
+            <option value="user">OAuth (a person's login)</option>
+        </select>
+    </div>
+    <div class="form-row ftb-mcps-remote ftb-mcps-oauth">
+        <label for="node-config-input-identitySource">&nbsp;&nbsp;Whose</label>
+        <select id="node-config-input-identitySource" style="width:70%">
+            <option value="agent">the identity of the agent that asks</option>
+            <option value="server">this identity, for every agent</option>
+        </select>
+    </div>
+    <div class="form-row ftb-mcps-remote ftb-mcps-identity">
+        <label for="node-config-input-identity">&nbsp;&nbsp;Identity</label>
+        <input type="text" id="node-config-input-identity" style="width:70%">
+    </div>
+    <div class="form-row ftb-mcps-remote ftb-mcps-scope">
+        <label for="node-config-input-scope">&nbsp;&nbsp;Scope</label>
+        <input type="text" id="node-config-input-scope" placeholder="what the client is granted" style="width:70%">
+    </div>
+    <div class="form-row ftb-mcps-remote ftb-mcps-user">
+        <label for="node-config-input-person">&nbsp;&nbsp;Person</label>
+        <input type="text" id="node-config-input-person" placeholder="as the conversation names the caller, e.g. peggy" style="width:70%">
+    </div>
+    <div class="form-row ftb-mcps-remote ftb-mcps-user">
+        <label for="node-config-input-personSub">&nbsp;&nbsp;Their sub</label>
+        <input type="text" id="node-config-input-personSub" placeholder="the person's id at the authorization server, or ${ENV}" style="width:70%">
+    </div>
+    <div class="form-row ftb-mcps-remote ftb-mcps-user">
+        <label>&nbsp;&nbsp;Login</label>
+        <button type="button" class="red-ui-button" id="ftb-mcps-login"><i class="fa fa-sign-in"></i> Log in</button>
+        <button type="button" class="red-ui-button" id="ftb-mcps-logout" style="margin-left:4px;"><i class="fa fa-sign-out"></i> Log out</button>
+        <div id="ftb-mcps-login-state" style="margin:6px 0 0 104px; font-size:12px;"></div>
+    </div>
+    <div class="form-row ftb-mcps-remote ftb-mcps-headers" style="margin-bottom:0;">
+        <label><i class="fa fa-list"></i> Headers</label>
+    </div>
+    <div class="form-row ftb-mcps-remote ftb-mcps-headers">
+        <ol id="ftb-mcps-header-list"></ol>
+        <input type="hidden" id="node-config-input-headers">
+    </div>
+    <div class="form-row ftb-mcps-remote">
+        <label for="node-config-input-timeout"><i class="fa fa-clock-o"></i> Timeout (s)</label>
+        <input type="text" id="node-config-input-timeout" style="width:60px">
+        <label for="node-config-input-cacheSeconds" style="width:auto; margin-left:12px;">Cache list (s)</label>
+        <input type="text" id="node-config-input-cacheSeconds" style="width:60px">
+    </div>
+</script>
+
+<script type="text/html" data-help-name="ftb-agent-mcp-server">
+    <p>One MCP server — in this Node-RED, or remote with its URL and credential — that MCP Client
+    nodes use. Each MCP Client chooses its own tools, approvals and instructions from it. The
+    connection, its session, tool list, tokens and a person's login live here.</p>
+
+    <h3>Connection</h3>
+    <dl class="message-properties">
+        <dt>Node-RED</dt>
+        <dd>An MCP server in this Node-RED, called in-process without a token: an MCP Server or
+        MCP Admin node of <code>node-red-contrib-mcp-server</code>, or a hal2 event handler. The
+        list shows the deployed ones. The servers' claim and scope gates guard their HTTP route; here
+        the approved list is the gate. The caller's <code>msg.jwtClaims</code> reach the tool, so a
+        flow behind MCP In with <em>Expose claims</em> sees who asked.</dd>
+        <dt>Remote</dt>
+        <dd>A server over Streamable HTTP. <strong>Headers</strong> are sent with every request,
+        usually the key: <code>Authorization</code> with <code>Bearer &lt;token&gt;</code>, which a new
+        node has ready. Add a row for each header; the name is one of the usual ones or your own. The
+        value is a <em>credential</em> (hidden, with the eye to show it) or an <em>environment
+        variable</em> (flow, group or process) that holds the whole value. In a credential,
+        <code>${NAME}</code> is replaced by the environment variable, so <code>Bearer ${MCP_KEY}</code>
+        keeps the key outside Node-RED. All of it is stored as the node's credential, never in the
+        flow. <strong>Cache list</strong>: how long the tool list is kept, default 300 s.</dd>
+        <dt>Remote, OAuth</dt>
+        <dd>An agent identity (an <strong>Agent identity</strong> config node: a client with a secret) and
+        the client credentials grant; whose identity is chosen below. The node reads the server's protected resource
+        metadata, asks the authorization server it names for a token for this server
+        (<code>resource</code>), and asks again before the token expires or when the server answers
+        401. The identity's issuer must be the one the server names, or nothing is sent.
+        <strong>Scope</strong> is usually empty: the token then carries what the client is granted.
+        A scope the client is not granted makes the whole request fail.</dd>
+        <dt>Remote, OAuth as a person</dt>
+        <dd>For a server that lets people in, not agents: an allowlist of accounts, or data per
+        account. One person logs in once, and the node keeps the login and refreshes it. The
+        <strong>identity</strong> is then only the OAuth client (its issuer must offer device
+        authorization, RFC 8628); <strong>Scope</strong> is the server's own scope, e.g.
+        <code>mcp:inbox</code> (<code>openid offline_access</code> is added). One login is one person
+        at one server: a server the person uses three of needs three MCP server nodes and three logins.
+        <p><strong>Person</strong> is the name the conversation gives the caller (the Conversation
+        config's <em>caller</em>, e.g. <code>peggy</code> from <code>msg.spectrum.person</code>);
+        <strong>Their sub</strong> is the person's id at the authorization server. Both are guards:</p>
+        <ul>
+            <li>When a tool needs the login and the one asking is the person (by name, or by sub for MCP
+            callers), the agent ends its answer with a line holding the login link and code — written
+            by the node, not the model, and sent where the question came from. Anyone else hears that
+            the person has to log in, without a link.</li>
+            <li>A login made with another account (a token for another sub) is thrown away.</li>
+            <li>Without anyone asking (the node's status, a scheduled run) nobody is asked to log in:
+            the status turns red, and the run's answer says the person has to log in.</li>
+        </ul>
+        <p><strong>Log in</strong> here shows the link and code, for the person to open on their own
+        phone; the status says when they have. The refresh token is kept encrypted in
+        <code>.ftb-agents-tokens.json</code> in Node-RED's user directory, with the credential
+        secret, and is never logged or put in a message. <strong>Log out</strong> forgets it.</p></dd>
+    </dl>
+
+    <h3>Whose identity</h3>
+    <p>Headers and a person's login belong to the server: every agent using it connects with them.
+    With <em>OAuth (agent identity)</em> there is a choice:</p>
+    <dl class="message-properties">
+        <dt>the identity of the agent that asks</dt><dd>The LLM-Agent's <em>Identity</em> is used, so two
+        agents reach the same server with their own access (and, on a server that filters its tools by
+        the token, see their own tools). Each identity gets its own token, session and tool list here.
+        An agent without an Identity cannot use the server; the MCP Client's status names it.</dd>
+        <dt>this identity, for every agent</dt><dd>Every agent using the server acts as the identity
+        chosen here, as with headers.</dd>
+    </dl>
+    <p>A person's login is kept for this node, and logged in or out with the buttons once deployed.</p>
 </script>
 
 <script type="text/javascript">
@@ -187,44 +272,134 @@
             'border-radius': '3px', border: '1px solid ' + color, color: color });
     }
 
+    // The headers list of the MCP server node: o = { list, hidden } selectors.
+    function headersEditor(o) {
+        // Headers: a list like the http request node's, kept in the credential as a JSON object.
+        // A value that is only ${NAME} is an environment variable; anything else a credential.
+        const HEADER_NAMES = [
+            { value: 'Authorization', label: 'Authorization', hasValue: false },
+            { value: 'X-API-Key', label: 'X-API-Key', hasValue: false },
+            { value: 'User-Agent', label: 'User-Agent', hasValue: false },
+            { value: 'other', label: 'other', hasValue: true, icon: 'red/images/typedInput/az.svg' }
+        ];
+        const ENV_ONLY = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+        const headerList = $(o.list).css({ 'min-height': '90px', 'min-width': '450px' }).editableList({
+            addItem: function (container, i, h) {
+                h = h || {};
+                const row = $('<div/>').css({ overflow: 'hidden', whiteSpace: 'nowrap', display: 'flex' }).appendTo(container);
+                const nameCell = $('<div/>').css({ 'flex-grow': 1 }).appendTo(row);
+                const name = $('<input/>', { class: 'ftb-agent-mcp-header-name', type: 'text', style: 'width:100%' })
+                    .appendTo(nameCell).typedInput({ types: HEADER_NAMES });
+                const valueCell = $('<div/>').css({ 'flex-grow': 1, 'margin-left': '10px' }).appendTo(row);
+                const value = $('<input/>', { class: 'ftb-agent-mcp-header-value', type: 'text', style: 'width:100%' })
+                    .appendTo(valueCell).typedInput({ types: ['cred', 'env'] });
+                const preset = HEADER_NAMES.find(t => t.value !== 'other' && t.value.toLowerCase() === String(h.name || '').toLowerCase());
+                if (preset) name.typedInput('type', preset.value);
+                else { name.typedInput('type', 'other'); name.typedInput('value', h.name || ''); }
+                const env = ENV_ONLY.exec(h.value || '');
+                if (env) { value.typedInput('type', 'env'); value.typedInput('value', env[1]); }
+                else { value.typedInput('type', 'cred'); value.typedInput('value', h.value || ''); }
+                name.add(value).on('change', writeHeaders);
+            },
+            removeItem: () => writeHeaders(),
+            sortItems: () => writeHeaders(),
+            sortable: true,
+            removable: true
+        });
+        function readHeaders() {
+            const out = {};
+            headerList.editableList('items').each(function () {
+                const n = $(this).find('.ftb-agent-mcp-header-name');
+                const v = $(this).find('.ftb-agent-mcp-header-value');
+                const key = (n.typedInput('type') === 'other' ? String(n.typedInput('value') || '') : n.typedInput('type')).trim();
+                const raw = String(v.typedInput('value') || '');
+                const val = v.typedInput('type') === 'env' ? (raw.trim() ? '${' + raw.trim() + '}' : '') : raw;
+                if (key && val.trim()) out[key] = val;
+            });
+            return out;
+        }
+        function writeHeaders() {
+            const h = readHeaders();
+            $(o.hidden).val(Object.keys(h).length ? JSON.stringify(h) : '');
+        }
+        let saved = {};
+        try { saved = JSON.parse($(o.hidden).val() || '{}') || {}; } catch (e) { saved = {}; }
+        const rows = Object.keys(saved).filter(k => saved[k] !== null && saved[k] !== undefined);
+        if (rows.length) rows.forEach(k => headerList.editableList('addItem', { name: k, value: String(saved[k]) }));
+        else headerList.editableList('addItem', { name: 'Authorization', value: '' });
+        return writeHeaders;
+    }
+
+    // A person's login, as the deployed node has it: o = { state, login, logout, id, isUser(), startUser }.
+    function loginEditor(o) {
+        const loginState = $(o.state);
+        let loginTimer = null;
+        const clock = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        function showLogin(s) {
+            loginState.empty();
+            clearTimeout(loginTimer);
+            if (s.state === 'pending') {
+                loginState.append($('<div>').text('Waiting for ' + s.person + ' to log in, until ' + clock(s.expiresAt) + ':'),
+                    $('<div>').append($('<a target="_blank" rel="noopener">').attr('href', s.url).text(s.url)),
+                    $('<div>').append('Code ', $('<code>').text(s.code)));
+                loginTimer = setTimeout(askLogin, 4000);
+            } else if (s.state === 'ok') {
+                loginState.text('Logged in as ' + (s.sub || '?') + ', refreshed by itself' + (s.scope ? ' · ' + s.scope : ''));
+            } else {
+                loginState.text('Not logged in' + (s.error ? ': ' + s.error : ''));
+            }
+        }
+        function askLogin() {
+            if (!o.isUser() || !$(o.state).is(':visible')) return;
+            $.getJSON('ftb-agent-mcp/' + o.id + '/login').done(showLogin).fail(function (xhr) {
+                loginState.text((xhr.responseJSON && xhr.responseJSON.error) || ('HTTP ' + xhr.status));
+            });
+        }
+        $(o.login).on('click', function () {
+            loginState.text('Asking for a code…');
+            $.ajax({ url: 'ftb-agent-mcp/' + o.id + '/login', method: 'POST', dataType: 'json' }).done(showLogin)
+                .fail(function (xhr) { loginState.text((xhr.responseJSON && xhr.responseJSON.error) || ('HTTP ' + xhr.status)); });
+        });
+        $(o.logout).on('click', function () {
+            $.ajax({ url: 'ftb-agent-mcp/' + o.id + '/login', method: 'DELETE', dataType: 'json' }).done(showLogin)
+                .fail(function (xhr) { loginState.text((xhr.responseJSON && xhr.responseJSON.error) || ('HTTP ' + xhr.status)); });
+        });
+        if (o.startUser) askLogin();
+        return { stop: () => clearTimeout(loginTimer), show: showLogin };
+    }
+
     RED.nodes.registerType('ftb-agent-mcp', {
         category: 'AI agents',
         color: '#b3d1ff',
         paletteLabel: 'MCP Client',
         defaults: {
             name:         { value: '' },
-            connection:   { value: 'local' },
-            provider:     { value: '' },
-            url:          { value: '', validate: function (v) { return this.connection !== 'remote' || /^https?:\/\//.test(v); } },
-            auth:         { value: 'none' },
-            identity:     { value: '', type: 'ftb-agent-identity', required: false,
-                            validate: function (v) { return (this.auth !== 'oauth' && this.auth !== 'user') || this.connection !== 'remote' || !!v; } },
-            scope:        { value: '' },
-            person:       { value: '', validate: function (v) { return this.auth !== 'user' || this.connection !== 'remote' || !!String(v || '').trim(); } },
-            personSub:    { value: '', validate: function (v) { return this.auth !== 'user' || this.connection !== 'remote' || !!String(v || '').trim(); } },
-            timeout:      { value: '60', validate: v => v === '' || /^\d+$/.test(v) },
-            cacheSeconds: { value: '300', validate: v => v === '' || /^\d+$/.test(v) },
+            // 0.19.0: the server, required; the connection moved there.
+            server:       { value: '', type: 'ftb-agent-mcp-server', required: true },
             access:       { value: { mode: 'approved', allow: [], known: [], always: [], confirm: [] } },
             // Undefined passes: an MCP Client saved before 0.5.0 has no prefix.
-            toolPrefix:   { value: '', validate: v => v === undefined || /^[A-Za-z0-9_-]{0,30}$/.test(v) }
-        },
-        credentials: {
-            // A JSON object of name → value, as before 0.15.0. Text, not password, so the editor can
-            // show the rows again: still encrypted on disk, read only with the credentials permission,
-            // and every value shown hidden.
-            headers: { type: 'text' }
+            toolPrefix:   { value: '', validate: v => v === undefined || /^[A-Za-z0-9_-]{0,30}$/.test(v) },
+            // 0.19.0: in the prompt unless the node says otherwise, as the protocol suggests; a node
+            // saved without a value is read the same way.
+            serverInstructions:        { value: 'prompt' },
+            // Shown as the Text choice (oneditsave), not as a field of its own.
+            includeServerInstructions: { value: true },
+            ownInstructions:           { value: '' },
+            instructionsName:          { value: '' },
+            instructionsDescription:   { value: '' }
         },
         inputs: 1,
         outputs: 0,
         inputLabels: 'from an LLM-Agent\'s tools & skills output',
         icon: 'font-awesome/fa-wrench',
         label: function () {
-            return this.name || (this.connection === 'remote' ? (this.url || 'MCP Client') : 'MCP Client');
+            const s = this.server ? RED.nodes.node(this.server) : null;
+            return this.name || (s && (s.name || s.url)) || 'MCP Client';
         },
         oneditprepare: function () {
-            $('#ftb-agent-mcp-prefix').on('click', function (e) {
-                e.preventDefault();
-                const name = String($('#node-input-name').val() || '').toLowerCase()
+            $('#ftb-agent-mcp-prefix').on('click', function () {
+                const s = RED.nodes.node($('#node-input-server').val());
+                const name = String($('#node-input-name').val() || (s && s.name) || '').toLowerCase()
                     .replace(/[åä]/g, 'a').replace(/ö/g, 'o').replace(/[^a-z0-9_-]+/g, '_')
                     .replace(/^_+|_+$/g, '').slice(0, 30);
                 $('#node-input-toolPrefix').val(name);
@@ -233,123 +408,25 @@
             const access = node.access || { mode: 'approved', allow: [], known: [] };
             let shown = null;   // the tools in the list, once fetched
 
-            const toggle = () => {
-                const remote = $('#node-input-connection').val() === 'remote';
-                $('.ftb-agent-mcp-local').toggle(!remote);
-                $('.ftb-agent-mcp-remote').toggle(remote);
-                $('.ftb-agent-mcp-headers').toggle(remote && $('#node-input-auth').val() === 'headers');
-                const a = $('#node-input-auth').val();
-                $('.ftb-agent-mcp-oauth').toggle(remote && (a === 'oauth' || a === 'user'));
-                $('.ftb-agent-mcp-user').toggle(remote && a === 'user');
+            // A node saved before 0.19.0 has neither value: in the prompt, with the server's text.
+            if (!node.serverInstructions) $('#node-input-serverInstructions').val('prompt');
+            $('#ftb-agent-mcp-content').val(node.includeServerInstructions === false ? 'own' : 'both');
+            const toggleInstr = () => {
+                const m = $('#node-input-serverInstructions').val();
+                $('.ftb-agent-mcp-instr').toggle(m !== 'off');
+                $('.ftb-agent-mcp-instr-skill').toggle(m === 'skill');
             };
-            $('#node-input-connection, #node-input-auth').on('change', toggle);
-            toggle();
-
-            // Headers: a list like the http request node's, kept in the credential as a JSON object.
-            // A value that is only ${NAME} is an environment variable; anything else a credential.
-            const HEADER_NAMES = [
-                { value: 'Authorization', label: 'Authorization', hasValue: false },
-                { value: 'X-API-Key', label: 'X-API-Key', hasValue: false },
-                { value: 'User-Agent', label: 'User-Agent', hasValue: false },
-                { value: 'other', label: 'other', hasValue: true, icon: 'red/images/typedInput/az.svg' }
-            ];
-            const ENV_ONLY = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
-            const headerList = $('#ftb-agent-mcp-header-list').css({ 'min-height': '90px', 'min-width': '450px' }).editableList({
-                addItem: function (container, i, h) {
-                    h = h || {};
-                    const row = $('<div/>').css({ overflow: 'hidden', whiteSpace: 'nowrap', display: 'flex' }).appendTo(container);
-                    const nameCell = $('<div/>').css({ 'flex-grow': 1 }).appendTo(row);
-                    const name = $('<input/>', { class: 'ftb-agent-mcp-header-name', type: 'text', style: 'width:100%' })
-                        .appendTo(nameCell).typedInput({ types: HEADER_NAMES });
-                    const valueCell = $('<div/>').css({ 'flex-grow': 1, 'margin-left': '10px' }).appendTo(row);
-                    const value = $('<input/>', { class: 'ftb-agent-mcp-header-value', type: 'text', style: 'width:100%' })
-                        .appendTo(valueCell).typedInput({ types: ['cred', 'env'] });
-                    const preset = HEADER_NAMES.find(t => t.value !== 'other' && t.value.toLowerCase() === String(h.name || '').toLowerCase());
-                    if (preset) name.typedInput('type', preset.value);
-                    else { name.typedInput('type', 'other'); name.typedInput('value', h.name || ''); }
-                    const env = ENV_ONLY.exec(h.value || '');
-                    if (env) { value.typedInput('type', 'env'); value.typedInput('value', env[1]); }
-                    else { value.typedInput('type', 'cred'); value.typedInput('value', h.value || ''); }
-                    name.add(value).on('change', writeHeaders);
-                },
-                removeItem: () => writeHeaders(),
-                sortItems: () => writeHeaders(),
-                sortable: true,
-                removable: true
-            });
-            function readHeaders() {
-                const out = {};
-                headerList.editableList('items').each(function () {
-                    const n = $(this).find('.ftb-agent-mcp-header-name');
-                    const v = $(this).find('.ftb-agent-mcp-header-value');
-                    const key = (n.typedInput('type') === 'other' ? String(n.typedInput('value') || '') : n.typedInput('type')).trim();
-                    const raw = String(v.typedInput('value') || '');
-                    const val = v.typedInput('type') === 'env' ? (raw.trim() ? '${' + raw.trim() + '}' : '') : raw;
-                    if (key && val.trim()) out[key] = val;
-                });
-                return out;
-            }
-            function writeHeaders() {
-                const h = readHeaders();
-                $('#node-input-headers').val(Object.keys(h).length ? JSON.stringify(h) : '');
-            }
-            node._ftbWriteHeaders = writeHeaders;
-            let saved = {};
-            try { saved = JSON.parse($('#node-input-headers').val() || '{}') || {}; } catch (e) { saved = {}; }
-            const rows = Object.keys(saved).filter(k => saved[k] !== null && saved[k] !== undefined);
-            if (rows.length) rows.forEach(k => headerList.editableList('addItem', { name: k, value: String(saved[k]) }));
-            else headerList.editableList('addItem', { name: 'Authorization', value: '' });
-
-            // The person's login, as the deployed node has it.
-            const loginState = $('#ftb-agent-mcp-login-state');
-            let loginTimer = null;
-            const clock = ms => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            function showLogin(s) {
-                loginState.empty();
-                clearTimeout(loginTimer);
-                if (s.state === 'pending') {
-                    loginState.append($('<div>').text('Waiting for ' + s.person + ' to log in, until ' + clock(s.expiresAt) + ':'),
-                        $('<div>').append($('<a target="_blank" rel="noopener">').attr('href', s.url).text(s.url)),
-                        $('<div>').append('Code ', $('<code>').text(s.code)));
-                    loginTimer = setTimeout(askLogin, 4000);
-                } else if (s.state === 'ok') {
-                    loginState.text('Logged in as ' + (s.sub || '?') + ', refreshed by itself' + (s.scope ? ' · ' + s.scope : ''));
-                } else {
-                    loginState.text('Not logged in' + (s.error ? ': ' + s.error : ''));
-                }
-            }
-            function askLogin() {
-                if ($('#node-input-auth').val() !== 'user' || !$('#ftb-agent-mcp-login-state').is(':visible')) return;
-                $.getJSON('ftb-agent-mcp/' + node.id + '/login').done(showLogin).fail(function (xhr) {
-                    loginState.text((xhr.responseJSON && xhr.responseJSON.error) || ('HTTP ' + xhr.status));
-                });
-            }
-            $('#ftb-agent-mcp-login').on('click', function () {
-                loginState.text('Asking for a code…');
-                $.ajax({ url: 'ftb-agent-mcp/' + node.id + '/login', method: 'POST', dataType: 'json' }).done(showLogin)
-                    .fail(function (xhr) { loginState.text((xhr.responseJSON && xhr.responseJSON.error) || ('HTTP ' + xhr.status)); });
-            });
-            $('#ftb-agent-mcp-logout').on('click', function () {
-                $.ajax({ url: 'ftb-agent-mcp/' + node.id + '/login', method: 'DELETE', dataType: 'json' }).done(showLogin)
-                    .fail(function (xhr) { loginState.text((xhr.responseJSON && xhr.responseJSON.error) || ('HTTP ' + xhr.status)); });
-            });
-            if (node.auth === 'user') askLogin();
-            node._ftbStopLogin = () => clearTimeout(loginTimer);
+            $('#node-input-serverInstructions').on('change', toggleInstr);
+            toggleInstr();
+            // The description the skill gets when Use when is empty, as the runtime writes it.
+            const skillHint = () => {
+                const s = RED.nodes.node($('#node-input-server').val());
+                const label = String($('#node-input-instructionsName').val() || $('#node-input-name').val() || (s && (s.name || s.url)) || '…').trim();
+                $('#node-input-instructionsDescription').attr('placeholder', 'Empty: How the tools of ' + label + ' are used: load it before you use them.');
+            };
+            $('#node-input-instructionsName, #node-input-name, #node-input-server').on('change keyup', skillHint);
+            skillHint();
             $('#ftb-agent-mcp-mode').val(access.mode === 'all' ? 'all' : 'approved');
-
-            const providerSelect = $('#node-input-provider');
-            $('<option>').val('').text('— choose —').appendTo(providerSelect);
-            if (node.provider) $('<option>').val(node.provider).text(node.provider).appendTo(providerSelect);
-            providerSelect.val(node.provider || '');
-            $.getJSON('ftb-agents/providers').done(function (data) {
-                providerSelect.empty();
-                $('<option>').val('').text(data.providers.length ? '— choose —' : 'no MCP server deployed').appendTo(providerSelect);
-                data.providers.forEach(p => $('<option>').val(p.id).text(p.label).appendTo(providerSelect));
-                if (node.provider && !data.providers.some(p => p.id === node.provider)) {
-                    $('<option>').val(node.provider).text(node.provider + ' (not deployed)').appendTo(providerSelect);
-                }
-                providerSelect.val(node.provider || '');
-            });
 
             const out = $('#ftb-agent-mcp-tools');
             function render(tools) {
@@ -410,15 +487,20 @@
             $('#ftb-agent-mcp-mode').on('change', showMode);
 
             $('#ftb-agent-mcp-fetch').on('click', function () {
-                const remote = $('#node-input-connection').val() === 'remote';
-                const provider = providerSelect.val();
-                if (!remote && !provider) { out.text('Choose an MCP server first.'); return; }
+                const server = $('#node-input-server').val();
+                if (!server || server === '_ADD_') { out.text('Choose an MCP server first.'); return; }
                 out.text('Asking…');
-                const url = remote ? 'ftb-agent-mcp/' + node.id + '/tools' : 'ftb-agents/providers/' + provider + '/tools';
-                $.getJSON(url).done(function (data) {
+                $.getJSON('ftb-agent-mcp-server/' + encodeURIComponent(server) + '/tools?client=' + encodeURIComponent(node.id)).done(function (data) {
                     render(data.tools || []);
+                    const instr = String(data.instructions || '').trim();
+                    const box = $('<details style="margin-bottom:6px;">').prependTo('#ftb-agent-mcp-tools');
+                    $('<summary style="opacity:0.8; cursor:pointer;">').text(instr
+                        ? 'The server\'s instructions (' + instr.length + ' characters)' : 'The server gives no instructions').appendTo(box);
+                    if (instr) $('<pre style="white-space:pre-wrap; max-height:200px; overflow:auto; font-size:11px;">').text(instr).appendTo(box);
                     if (data.auth && data.auth.state) {
-                        showLogin(data.auth);
+                        $('<div style="margin-bottom:6px; opacity:0.8;">').text(data.auth.state === 'ok'
+                            ? 'Logged in as ' + (data.auth.sub || '?') : 'The server\'s person is not logged in: see the MCP server node')
+                            .prependTo('#ftb-agent-mcp-tools');
                     } else if (data.auth) {
                         const min = data.auth.expiresAt ? Math.round((data.auth.expiresAt - Date.now()) / 60000) : null;
                         $('<div style="margin-bottom:6px; opacity:0.8;">').text('Token for ' + (data.auth.sub || '?')
@@ -456,14 +538,10 @@
                 boxes.prop('checked', boxes.filter(':checked').length !== boxes.length);
             });
             // A list fetched for another server would approve the wrong names.
-            providerSelect.on('change', () => { if (shown) { shown = null; out.text('Fetch the tools of this server.'); $('#ftb-agent-mcp-select').hide(); } });
+            $('#node-input-server').on('change', () => { if (shown) { shown = null; out.text('Fetch the tools of this server.'); $('#ftb-agent-mcp-select').hide(); } });
         },
-        oneditcancel: function () { if (this._ftbStopLogin) this._ftbStopLogin(); delete this._ftbStopLogin; delete this._ftbWriteHeaders; },
         oneditsave: function () {
-            if (this._ftbStopLogin) this._ftbStopLogin();
-            delete this._ftbStopLogin;
-            if (this._ftbWriteHeaders) this._ftbWriteHeaders();
-            delete this._ftbWriteHeaders;
+            this.includeServerInstructions = $('#ftb-agent-mcp-content').val() !== 'own';
             const prev = this.access || { mode: 'approved', allow: [], known: [], always: [], confirm: [] };
             const mode = $('#ftb-agent-mcp-mode').val();
             const boxes = $('.ftb-agent-mcp-tool');
@@ -484,6 +562,75 @@
                 this.access = Object.assign({ mode, allow: prev.allow || [], known: prev.known || [], always: prev.always || [] },
                     Array.isArray(prev.confirm) ? { confirm: prev.confirm } : {});
             }
+        }
+    });
+    RED.nodes.registerType('ftb-agent-mcp-server', {
+        category: 'config',
+        defaults: {
+            name:           { value: '' },
+            // 0.19.0: a server in this Node-RED, too; one saved by 0.18.0 has no value and is remote.
+            connection:     { value: 'remote' },
+            provider:       { value: '', validate: function (v) { return this.connection !== 'local' || !!v; } },
+            url:            { value: '', validate: function (v) { return this.connection === 'local' || /^https?:\/\//.test(v); } },
+            auth:           { value: 'none' },
+            identitySource: { value: 'agent' },
+            identity:       { value: '', type: 'ftb-agent-identity', required: false,
+                              validate: function (v) { return this.connection === 'local' || !((this.auth === 'oauth' && this.identitySource === 'server') || this.auth === 'user') || !!v; } },
+            scope:          { value: '' },
+            person:         { value: '', validate: function (v) { return this.connection === 'local' || this.auth !== 'user' || !!String(v || '').trim(); } },
+            personSub:      { value: '', validate: function (v) { return this.connection === 'local' || this.auth !== 'user' || !!String(v || '').trim(); } },
+            timeout:        { value: '60', validate: v => v === '' || /^\d+$/.test(v) },
+            cacheSeconds:   { value: '300', validate: v => v === '' || /^\d+$/.test(v) },
+            // The MCP Client this server was taken out of in 0.19.0's move, whose headers and login it
+            // took over; kept, does no harm.
+            movedFrom:      { value: '' }
+        },
+        credentials: { headers: { type: 'text' } },
+        label: function () { return this.name || (this.connection === 'local' ? 'MCP server (Node-RED)' : this.url) || 'MCP server'; },
+        oneditprepare: function () {
+            const node = this;
+            if (!node.connection) $('#node-config-input-connection').val('remote');
+            const toggle = () => {
+                const remote = $('#node-config-input-connection').val() !== 'local';
+                const a = $('#node-config-input-auth').val();
+                const own = $('#node-config-input-identitySource').val() === 'server';
+                $('.ftb-mcps-local').toggle(!remote);
+                $('.ftb-mcps-remote').toggle(remote);
+                $('.ftb-mcps-oauth').toggle(remote && a === 'oauth');
+                $('.ftb-mcps-identity').toggle(remote && ((a === 'oauth' && own) || a === 'user'));
+                $('.ftb-mcps-scope').toggle(remote && (a === 'oauth' || a === 'user'));
+                $('.ftb-mcps-user').toggle(remote && a === 'user');
+                $('.ftb-mcps-headers').toggle(remote && a === 'headers');
+            };
+            $('#node-config-input-connection, #node-config-input-auth, #node-config-input-identitySource').on('change', toggle);
+            toggle();
+
+            const providerSelect = $('#node-config-input-provider');
+            $('<option>').val('').text('— choose —').appendTo(providerSelect);
+            if (node.provider) $('<option>').val(node.provider).text(node.provider).appendTo(providerSelect);
+            providerSelect.val(node.provider || '');
+            $.getJSON('ftb-agents/providers').done(function (data) {
+                providerSelect.empty();
+                $('<option>').val('').text(data.providers.length ? '— choose —' : 'no MCP server deployed').appendTo(providerSelect);
+                data.providers.forEach(p => $('<option>').val(p.id).text(p.label).appendTo(providerSelect));
+                if (node.provider && !data.providers.some(p => p.id === node.provider)) {
+                    $('<option>').val(node.provider).text(node.provider + ' (not deployed)').appendTo(providerSelect);
+                }
+                providerSelect.val(node.provider || '');
+            });
+
+            node._ftbWriteHeaders = headersEditor({ list: '#ftb-mcps-header-list', hidden: '#node-config-input-headers' });
+            const login = loginEditor({ state: '#ftb-mcps-login-state', login: '#ftb-mcps-login', logout: '#ftb-mcps-logout',
+                id: node.id, isUser: () => $('#node-config-input-connection').val() !== 'local' && $('#node-config-input-auth').val() === 'user',
+                startUser: node.connection !== 'local' && node.auth === 'user' });
+            node._ftbStopLogin = login.stop;
+        },
+        oneditcancel: function () { if (this._ftbStopLogin) this._ftbStopLogin(); delete this._ftbStopLogin; delete this._ftbWriteHeaders; },
+        oneditsave: function () {
+            if (this._ftbStopLogin) this._ftbStopLogin();
+            delete this._ftbStopLogin;
+            if (this._ftbWriteHeaders) this._ftbWriteHeaders();
+            delete this._ftbWriteHeaders;
         }
     });
 })();

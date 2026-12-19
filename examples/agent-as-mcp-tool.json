@@ -35,16 +35,27 @@
         "sendMetadata": true
     },
     {
-        "id": "ex_gw",
-        "type": "ftb-agent-mcp",
-        "z": "ex_tab",
+        "id": "ex_gw_server",
+        "type": "ftb-agent-mcp-server",
         "name": "LiteLLM MCP gateway",
         "connection": "remote",
         "provider": "",
         "url": "http://litellm:4000/mcp/",
         "auth": "headers",
+        "identitySource": "agent",
+        "identity": "",
+        "scope": "",
+        "person": "",
+        "personSub": "",
         "timeout": "60",
         "cacheSeconds": "300",
+        "movedFrom": ""
+    },
+    {
+        "id": "ex_gw",
+        "type": "ftb-agent-mcp",
+        "z": "ex_tab",
+        "name": "LiteLLM MCP gateway",
         "access": {
             "mode": "approved",
             "allow": [
@@ -58,7 +69,8 @@
         },
         "x": 660,
         "y": 220,
-        "wires": []
+        "wires": [],
+        "server": "ex_gw_server"
     },
     {
         "id": "ex_in",

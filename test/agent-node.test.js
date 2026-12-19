@@ -117,9 +117,30 @@ function createAgent(RED, config) {
 }
 
 // An MCP Client node (nodes/agent-mcp.js), registered as a live instance under its id.
+// The connection is the MCP server config node's (0.19.0): a config with one of its own (connection,
+// provider, url, auth …) gets a server node of its own, 'mcps-' + id, made first and registered.
+const SERVER_KEYS = ['connection', 'provider', 'url', 'auth', 'identity', 'identitySource', 'scope', 'person', 'personSub',
+    'timeout', 'cacheSeconds', 'credentials'];
+function createMcpServerNode(RED, nodes, config) {
+    const node = new EventEmitter();
+    if (config.credentials) node.credentials = config.credentials;
+    RED.types['ftb-agent-mcp-server'].call(node, config);
+    if (config.credentials) node.credentials = config.credentials;
+    nodes[config.id] = node;
+    return node;
+}
 function createMcpNode(RED, nodes, config) {
     delete require.cache[require.resolve(AGENT_MCP)];
     require(AGENT_MCP)(RED);
+    config = Object.assign({}, config);
+    if (config.connection === 'local' || config.connection === 'remote') {
+        const srv = { id: 'mcps-' + config.id, name: config.name, identitySource: 'server' };
+        for (const k of SERVER_KEYS) if (k in config) { srv[k] = config[k]; delete config[k]; }
+        createMcpServerNode(RED, nodes, srv);
+        config.server = srv.id;
+    } else if (config.connection === 'server') {
+        delete config.connection;
+    }
     const node = new EventEmitter();
     RED.types['ftb-agent-mcp'].call(node, config);
     nodes[config.id] = node;
@@ -228,7 +249,7 @@ describe('ftb-agent node', function () {
         const calls = [];
         const server = {
             listTools: () => [{ name: 'sl_departures', description: 'd', inputSchema: { type: 'object', properties: {} } }, { name: 'secret' }],
-            callTool: async (name, args, claims) => { calls.push({ name, args, claims }); return { ok: true, text: '{"next":"5 min"}' }; }
+            callTool: async (name, args, claims, meta) => { calls.push({ name, args, claims, meta }); return { ok: true, text: '{"next":"5 min"}' }; }
         };
         const m = model([
             { role: 'assistant', tool_calls: [{ id: 't1', type: 'function', function: { name: 'sl_departures', arguments: '{"stop":"Odenplan"}' } }] },
@@ -246,11 +267,42 @@ describe('ftb-agent node', function () {
         const { msg, progress } = await run(node, { payload: 'next train?', jwtClaims: { sub: 'u1' } });
         assert.strictEqual(msg.payload, 'In 5 minutes.');
         assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['sl_departures']);
-        assert.deepStrictEqual(calls, [{ name: 'sl_departures', args: { stop: 'Odenplan' }, claims: { sub: 'u1' } }]);
+        assert.deepStrictEqual(calls, [{ name: 'sl_departures', args: { stop: 'Odenplan' }, claims: { sub: 'u1' }, meta: { caller: 'u1' } }]);
+        assert.strictEqual(m.seen[0].user, 'u1');
         assert.strictEqual(progress.length, 1);
         assert.strictEqual(progress[0].progress.label, 'Calling sl_departures');
         assert.strictEqual(progress[0].payload, 'Använder sl_departures');
         assert.ok(!JSON.stringify(progress[0]).includes('Odenplan'));
+    });
+
+    it('names the caller from the conversation for the model and local tools, before the token', async function () {
+        const calls = [];
+        const server = {
+            listTools: () => [{ name: 'who', description: 'd', inputSchema: { type: 'object', properties: {} } }],
+            callTool: async (name, args, claims, meta) => { calls.push({ claims, meta }); return { ok: true, text: 'ok' }; }
+        };
+        const m = model([
+            { role: 'assistant', tool_calls: [{ id: 't1', type: 'function', function: { name: 'who', arguments: '{}' } }] },
+            { role: 'assistant', content: 'Done.' },
+            { role: 'assistant', tool_calls: [{ id: 't2', type: 'function', function: { name: 'who', arguments: '{}' } }] },
+            { role: 'assistant', content: 'Done.' }
+        ]);
+        const nodes = { model1: m, srv: server };
+        const RED = red(nodes, [
+            { id: 'srv', type: 'ftb-mcp-server' },
+            { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
+            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] }
+        ]);
+        createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', access: { mode: 'all' } });
+        const node = createAgent(RED, { instructions: 'You help {{user}}.', prefixTime: false });
+        // iMessage: no token, the conversation's caller is the person.
+        await run(node, { payload: 'q', conversation: { id: 's1', thread: 's1', caller: 'peggy', history: [] } });
+        // MCP: a token with preferred_username and no conversation caller.
+        await run(node, { payload: 'q', jwtClaims: { sub: 'u-123', preferred_username: 'fredrik' } });
+        assert.deepStrictEqual(calls.map(c => c.meta), [{ caller: 'peggy' }, { caller: 'fredrik' }]);
+        assert.deepStrictEqual(calls.map(c => c.claims), [null, { sub: 'u-123', preferred_username: 'fredrik' }]);
+        assert.deepStrictEqual(m.seen.map(x => x.user), ['peggy', 'peggy', 'fredrik', 'fredrik']);
+        assert.strictEqual(m.seen[0].messages[0].content, 'You help peggy.');
     });
 
     it('sends the model\'s own line as progress, once, with the turn\'s channel fields and without the turn', async function () {
@@ -371,6 +423,71 @@ describe('ftb-agent node', function () {
         assert.deepStrictEqual(m.seen[0].tools[0].function.parameters.properties.name.enum, ['restart', 'logs']);
         assert.strictEqual(m.seen[1].messages.find(x => x.role === 'tool').content, '# Skill: restart\n\nStep 1: ask first.');
         assert.deepStrictEqual(msg.agent.warnings, ['Two skills are named "restart"; the agent gets the first one']);
+    });
+
+    it('passes a local server\'s instructions on as a skill or in the prompt, as each MCP Client says, and a Skill node of the same name wins', async function () {
+        const provider = (tool, text) => ({
+            listTools: () => [{ name: tool, inputSchema: { type: 'object', properties: {} } }],
+            callTool: async () => ({ ok: true, text: 'ok' }),
+            getInstructions: () => text
+        });
+        const m = model([
+            { role: 'assistant', tool_calls: [{ id: 't1', type: 'function', function: { name: 'load_skill', arguments: '{"name":"havp"}' } }] },
+            { role: 'assistant', content: 'done' }
+        ]);
+        const nodes = { model1: m, pa: provider('ask', 'Ask one short question.'), pb: provider('plan', 'Jobs are owned by the caller.'),
+            pc: provider('other', 'Never seen.'), pd: provider('dup', 'Loses to the Skill node.'), pe: provider('none', '') };
+        const RED = red(nodes, [
+            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['ta', 'tb', 'tc', 'td', 'te', 's1']] },
+            { id: 'ta', type: 'ftb-agent-mcp' }, { id: 'tb', type: 'ftb-agent-mcp' }, { id: 'tc', type: 'ftb-agent-mcp' },
+            { id: 'td', type: 'ftb-agent-mcp' }, { id: 'te', type: 'ftb-agent-mcp' }, { id: 's1', type: 'ftb-agent-skill' }
+        ]);
+        const all = { mode: 'all' };
+        createMcpNode(RED, nodes, { id: 'ta', name: 'HAVP (lokal)', connection: 'local', provider: 'pa', access: all,
+            serverInstructions: 'skill', instructionsName: 'havp', instructionsDescription: 'Asking out loud in a room.' });
+        createMcpNode(RED, nodes, { id: 'tb', name: 'Schema', connection: 'local', provider: 'pb', access: all, serverInstructions: 'prompt' });
+        createMcpNode(RED, nodes, { id: 'tc', connection: 'local', provider: 'pc', access: all, serverInstructions: 'off', ownInstructions: 'Never seen either.' });
+        createMcpNode(RED, nodes, { id: 'td', name: 'logs', connection: 'local', provider: 'pd', access: all, serverInstructions: 'skill' });
+        createMcpNode(RED, nodes, { id: 'te', name: 'Empty', connection: 'local', provider: 'pe', access: all, serverInstructions: 'prompt' });
+        delete require.cache[require.resolve(AGENT_SKILL)];
+        require(AGENT_SKILL)(RED);
+        const s = new EventEmitter();
+        RED.types['ftb-agent-skill'].call(s, { id: 's1', name: 'logs', description: 'Someone asks for logs.', instructions: 'Tail 50 lines.' });
+        nodes.s1 = s;
+
+        const { msg } = await run(createAgent(RED, { instructions: 'Be brief.', prefixTime: false }), { payload: 'ask in the kitchen' });
+        assert.strictEqual(msg.payload, 'done');
+        const system = m.seen[0].messages[0].content;
+        assert.strictEqual(system, 'Be brief.\n\n## Schema\n\nJobs are owned by the caller.\n\n## Skills\n'
+            + 'Skills are instructions for particular tasks. When a task matches the description of a skill, load it with the tool load_skill before you start, and follow it.\n'
+            + '- logs: Someone asks for logs.\n- havp: Asking out loud in a room.');
+        assert.strictEqual(m.seen[1].messages.find(x => x.role === 'tool').content, '# Skill: havp\n\nAsk one short question.');
+        assert.deepStrictEqual(msg.agent.warnings, ['Two skills are named "logs"; the agent gets the first one']);
+    });
+
+    it('puts the server\'s instructions and the own text in the prompt by default, and the own text alone when asked or when the server fails', async function () {
+        const provider = (tool, text) => ({
+            listTools: () => [{ name: tool, inputSchema: { type: 'object', properties: {} } }],
+            callTool: async () => ({ ok: true, text: 'ok' }),
+            getInstructions: () => text
+        });
+        const m = model([{ role: 'assistant', content: 'done' }]);
+        const nodes = { model1: m, pa: provider('a', 'Served A.'), pb: provider('b', 'Served B.'),
+            pc: { listTools: () => [], callTool: async () => ({}), getInstructions: () => { throw new Error('down'); } } };
+        const RED = red(nodes, [
+            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['ta', 'tb', 'tc']] },
+            { id: 'ta', type: 'ftb-agent-mcp' }, { id: 'tb', type: 'ftb-agent-mcp' }, { id: 'tc', type: 'ftb-agent-mcp' }
+        ]);
+        const all = { mode: 'all' };
+        createMcpNode(RED, nodes, { id: 'ta', name: 'Hemma', connection: 'local', provider: 'pa', access: all, ownInstructions: 'Lamps first.' });
+        createMcpNode(RED, nodes, { id: 'tb', name: 'Hindsight', connection: 'local', provider: 'pb', access: all,
+            includeServerInstructions: false, ownInstructions: 'Recall before you answer.' });
+        createMcpNode(RED, nodes, { id: 'tc', name: 'Down', connection: 'local', provider: 'pc', access: all, ownInstructions: 'Still here.' });
+
+        const { msg } = await run(createAgent(RED, { instructions: 'Be brief.', prefixTime: false }), { payload: 'q' });
+        assert.strictEqual(msg.payload, 'done');
+        assert.strictEqual(m.seen[0].messages[0].content, 'Be brief.\n\n## Hemma\n\nServed A.\n\nLamps first.'
+            + '\n\n## Hindsight\n\nRecall before you answer.\n\n## Down\n\nStill here.');
     });
 
     it('puts wired knowledge after the instructions, reads flow and global variables on every run and leaves an empty one out', async function () {
@@ -511,9 +628,10 @@ describe('ftb-agent-mcp node', function () {
         const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server', name: 'hemma' }]);
         delete require.cache[require.resolve(AGENT_MCP)];
         require(AGENT_MCP)(RED);
+        createMcpServerNode(RED, nodes, { id: 'mcps', connection: 'local', provider: 'srv' });
         const clients = Array.from({ length: 12 }, (_, i) => {
             const n = new EventEmitter();
-            RED.types['ftb-agent-mcp'].call(n, { id: 't' + i, connection: 'local', provider: 'srv',
+            RED.types['ftb-agent-mcp'].call(n, { id: 't' + i, server: 'mcps',
                 access: { mode: 'approved', allow: ['get'], known: ['get'] } });
             return n;
         });
@@ -541,6 +659,103 @@ describe('ftb-agent-mcp node', function () {
         assert.deepStrictEqual(all.map(t => [t.name, t.approved]), [['get', true], ['set', false], ['added', false]]);
     });
 
+    it('keeps one connection per agent identity on an MCP server node that uses the agent\'s, and one for all with its own', function () {
+        const nodes = {};
+        const RED = red(nodes, []);
+        delete require.cache[require.resolve(AGENT_MCP)];
+        require(AGENT_MCP)(RED);
+        const make = cfg => { const n = new EventEmitter(); RED.types['ftb-agent-mcp-server'].call(n, cfg); return n; };
+        const perAgent = make({ id: 'sa', name: 'hal2', url: 'https://hal2.example/mcp', auth: 'oauth', identitySource: 'agent' });
+        assert.strictEqual(perAgent.needsAgentIdentity, true);
+        const a = perAgent.connectionFor('idA');
+        assert.strictEqual(perAgent.connectionFor('idA'), a);
+        assert.notStrictEqual(perAgent.connectionFor('idB'), a);
+        assert.throws(() => perAgent.connectionFor(''), /hal2 uses the identity of the agent, and this agent has none/);
+        const own = make({ id: 'so', url: 'https://hal2.example/mcp', auth: 'oauth', identitySource: 'server', identity: 'idS' });
+        assert.strictEqual(own.needsAgentIdentity, false);
+        assert.strictEqual(own.connectionFor('idA'), own.connectionFor('idB'));
+        assert.throws(() => make({ id: 'sn', url: 'https://x/mcp', auth: 'oauth', identitySource: 'server' }).connectionFor(''), /No agent identity chosen/);
+    });
+
+    it('asks an MCP server node for the connection of the agent that runs, and names an agent without an identity', async function () {
+        const m = model(() => ({ role: 'assistant', content: 'ok' }));
+        const srv = {
+            needsAgentIdentity: true,
+            onLogin: () => () => {},
+            connectionFor: id => {
+                if (!id) throw new Error('hal2 uses the identity of the agent, and this agent has none');
+                const source = { label: 'hal2', list: async () => [{ name: 'as_' + id, inputSchema: { type: 'object', properties: {} } }],
+                    call: async () => ({ content: [{ type: 'text', text: 'ok' }] }) };
+                return { source, served: source };
+            }
+        };
+        const nodes = { model1: m, srv };
+        const RED = red(nodes, [
+            { id: 'agent1', type: 'ftb-agent', identity: 'idHemmet', wires: [[], [], ['tc']] },
+            { id: 'tc', type: 'ftb-agent-mcp', wires: [] }
+        ]);
+        createMcpNode(RED, nodes, { id: 'tc', name: 'Hemma', connection: 'server', server: 'srv', access: { mode: 'all' } });
+        await run(createAgent(RED, { identity: 'idHemmet' }), { payload: 'q' });
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['as_idHemmet']);
+
+        const { msg } = await run(createAgent(RED, {}), { payload: 'q' });
+        assert.ok(JSON.stringify(msg.agent.warnings).includes('this agent has none'), JSON.stringify(msg.agent.warnings));
+    });
+
+    it('says that a node saved with a connection of its own needs an MCP server node now', function () {
+        const nodes = {};
+        const RED = red(nodes, []);
+        delete require.cache[require.resolve(AGENT_MCP)];
+        require(AGENT_MCP)(RED);
+        const n = new EventEmitter();
+        RED.types['ftb-agent-mcp'].call(n, { id: 'old', connection: 'local', provider: 'srv', access: { mode: 'all' } });
+        assert.deepStrictEqual(n._status, { fill: 'red', shape: 'ring', text: 'no MCP server node' });
+        return n.agentToolSource().list().then(() => assert.fail('listed'), e => assert.match(e.message, /moved there in 0\.19\.0/));
+    });
+
+    it('takes over a person\'s login kept under the MCP Client\'s id, once', function () {
+        const fs = require('node:fs');
+        const os = require('node:os');
+        const { createTokenStore } = require('../lib/token-store');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ftb-agent-adopt-'));
+        try {
+            createTokenStore({ dir, secret: 'cs' }).set('ag-tools-inbox', { refreshToken: 'r1', sub: 'sub-peggy' });
+            const nodes = {};
+            const RED = red(nodes, []);
+            RED.settings = { userDir: dir, credentialSecret: 'cs' };
+            delete require.cache[require.resolve(AGENT_MCP)];
+            require(AGENT_MCP)(RED);
+            const cfg = { id: 'mcps-inbox', url: 'https://inbox.example/mcp', auth: 'user', identity: 'ident', person: 'peggy',
+                personSub: 'sub-peggy', movedFrom: 'ag-tools-inbox' };
+            createMcpServerNode(RED, nodes, cfg);
+            const after = createTokenStore({ dir, secret: 'cs' });
+            assert.strictEqual(after.get('mcps-inbox').refreshToken, 'r1');
+            assert.strictEqual(after.get('ag-tools-inbox'), null);
+            after.set('ag-tools-inbox', { refreshToken: 'stale' });
+            createMcpServerNode(RED, nodes, cfg);
+            assert.strictEqual(createTokenStore({ dir, secret: 'cs' }).get('mcps-inbox').refreshToken, 'r1');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('takes over the headers of the MCP Client it was moved from, and keeps its own', function () {
+        const nodes = {};
+        const RED = red(nodes, []);
+        const added = [];
+        RED.nodes.getCredentials = id => (id === 'ag-tools-web' ? { headers: '{"Authorization":"Bearer k"}' } : null);
+        RED.nodes.addCredentials = (id, c) => { added.push([id, c.headers]); return Promise.resolve(); };
+        delete require.cache[require.resolve(AGENT_MCP)];
+        require(AGENT_MCP)(RED);
+        const moved = createMcpServerNode(RED, nodes, { id: 'mcps-web', url: 'http://w/mcp', auth: 'headers', movedFrom: 'ag-tools-web' });
+        assert.strictEqual(moved.credentials.headers, '{"Authorization":"Bearer k"}');
+        assert.deepStrictEqual(added, [['mcps-web', '{"Authorization":"Bearer k"}']]);
+        const own = createMcpServerNode(RED, nodes, { id: 'mcps-web2', url: 'http://w/mcp', auth: 'headers', movedFrom: 'ag-tools-web',
+            credentials: { headers: '{"Authorization":"Bearer mine"}' } });
+        assert.strictEqual(own.credentials.headers, '{"Authorization":"Bearer mine"}');
+        assert.strictEqual(added.length, 1);
+    });
+
     it('reaches a remote server with the headers credential, ${ENV} resolved', async function () {
         const seen = [];
         const orig = globalThis.fetch;
@@ -557,12 +772,8 @@ describe('ftb-agent-mcp node', function () {
         try {
             const nodes = {};
             const RED = red(nodes, []);
-            const n = { credentials: { headers: '{"x-key": "Bearer ${FTB_TEST_KEY}"}' } };
-            delete require.cache[require.resolve(AGENT_MCP)];
-            require(AGENT_MCP)(RED);
-            const node = Object.assign(new EventEmitter(), n);
-            RED.nodes.createNode = (orig2 => (nd, cfg) => { const c = nd.credentials; orig2(nd, cfg); nd.credentials = c; })(RED.nodes.createNode);
-            RED.types['ftb-agent-mcp'].call(node, { id: 'r', connection: 'remote', url: 'http://gw/mcp', auth: 'headers', access: { mode: 'all' } });
+            const node = createMcpNode(RED, nodes, { id: 'r', connection: 'remote', url: 'http://gw/mcp', auth: 'headers',
+                credentials: { headers: '{"x-key": "Bearer ${FTB_TEST_KEY}"}' }, access: { mode: 'all' } });
             const tools = await node.agentToolSource().list();
             assert.deepStrictEqual(tools.map(t => [t.name, t.readOnly]), [['q', true]]);
             assert.strictEqual(seen[0]['x-key'], 'Bearer k1');

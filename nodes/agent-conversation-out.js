@@ -31,7 +31,7 @@ module.exports = function (RED) {
                 if (react) msg.reaction = { emoji: react };
                 else delete msg.reaction;
             }
-            node.status(c ? { fill: 'green', shape: 'dot', text: 'turn ' + c.turn + (result.written ? ' written' : '')
+            node.status(c && c.thread ? { fill: 'green', shape: 'dot', text: 'turn ' + c.turn + (result.written ? ' written' : '')
                 + (result.closed ? '' : ', already ended') } : {});
             send(msg);
             done();

@@ -1,35 +1,26 @@
 'use strict';
 // MCP Client: the tools of one MCP server, offered to the agents wired to it. Messages that reach
-// the input are ignored; the wire from an agent is the configuration (lib/wiring.js). Two connections:
+// the input are ignored; the wire from an agent is the configuration (lib/wiring.js).
+//
+// The server is an MCP server config node (0.18.0; required since 0.19.0), which holds the
+// connection and the code that keeps it alive:
 //   local  — an MCP server in this Node-RED (node-red-contrib-mcp-server's MCP Server or MCP Admin,
 //            a hal2 event handler), called in-process without a token;
 //   remote — a server over Streamable HTTP, with headers as a credential (${ENV} allowed), OAuth
-//            with the agent's own identity (an Agent identity config node, lib/oauth.js), or OAuth
-//            as one person, who logs in once with a code (lib/user-auth.js; the identity is then
-//            only the OAuth client).
-// Either way only the approved tools reach the agent (lib/tool-access.js).
+//            with an agent identity (lib/oauth.js) — the server's own, or the one of the agent that
+//            asks (the agent node's Identity), one connection each — or OAuth as one person, who
+//            logs in once with a code (lib/user-auth.js).
+// The MCP Client holds what an agent gets from it: the approved tools (lib/tool-access.js), the
+// prefix, and the server's instructions with a text of its own (lib/server-instructions.js).
 
-const { createMcpClient } = require('../lib/mcp-client');
-const { localSource, remoteSource, withAccess } = require('../lib/tool-source');
+const { localSource, withAccess } = require('../lib/tool-source');
 const { createAccess, statusText } = require('../lib/tool-access');
-const { createServerAuth } = require('../lib/oauth');
-const { createUserAuth, loginSource } = require('../lib/user-auth');
 const { createTokenStore } = require('../lib/token-store');
-const logins = require('../lib/logins');
-const { resolveEnv } = require('../lib/env');
-const pkg = require('../package.json');
+const { createRemoteConnection, parseHeaders } = require('../lib/remote-connection');
+const { agentsWiredTo } = require('../lib/wiring');
+const { modeOf, combine } = require('../lib/server-instructions');
 
-function parseHeaders(text) {
-    if (!text || !String(text).trim()) return {};
-    const parsed = JSON.parse(text);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Headers must be a JSON object');
-    const out = {};
-    for (const [k, v] of Object.entries(parsed)) {
-        if (v === null || v === undefined) continue;
-        out[k] = String(v);
-    }
-    return out;
-}
+const INSTRUCTIONS_WAIT_MS = 10000;
 
 // A node in this Node-RED that can list and call MCP tools in-process.
 function isProvider(n) {
@@ -61,7 +52,7 @@ module.exports = function (RED) {
         if (typeof events.removeListener === 'function') events.removeListener('flows:started', fireStarted);
     }
 
-    // The people's logins, one file for all MCP Clients, opened with the first that needs it.
+    // The people's logins, one file for all MCP servers, opened with the first that needs it.
     let tokenStore = null;
     function tokens() {
         if (tokenStore) return tokenStore;
@@ -77,124 +68,236 @@ module.exports = function (RED) {
         return found;
     }
 
+    // MCP server (config): one server — in this Node-RED, or remote with its URL, credential and
+    // timeout — shared by MCP Client nodes that each choose their own tools from it. The connections
+    // live here: one per identity when the server uses the identity of the agent that asks, one
+    // otherwise. Headers and a person's login belong to the server; an agent identity is either the
+    // server's or the asking agent's.
+    function AgentMcpServer(config) {
+        RED.nodes.createNode(this, config);
+        const node = this;
+        // A config node saved by 0.18.0 has no connection: it was always remote.
+        const local = config.connection === 'local';
+        const label = config.name || (local
+            ? (() => { const c = config.provider && configOf(config.provider); return c ? providerLabel(c) : 'local MCP'; })()
+            : config.url) || 'MCP server';
+        node.label = label;
+        node.needsAgentIdentity = !local && config.auth === 'oauth' && config.identitySource === 'agent';
+        const conns = new Map();
+        const loginListeners = new Set();
+        // MCP Clients using this server hear about its person's login, to show it in their status.
+        node.onLogin = (h) => { loginListeners.add(h); return () => loginListeners.delete(h); };
+
+        // 0.19.0's move: the MCP Client this server was taken out of (movedFrom) still holds the
+        // headers credential and, for a person's login, the key it is kept under. Both are taken
+        // over once, so nothing has to be typed or logged in again. The headers are added to this
+        // node's credentials, which Node-RED writes at the next deploy.
+        const from = !local && String(config.movedFrom || '').trim();
+        if (from && config.auth === 'headers' && !(node.credentials && node.credentials.headers)) {
+            const old = typeof RED.nodes.getCredentials === 'function' ? RED.nodes.getCredentials(from) : null;
+            if (old && old.headers) {
+                node.credentials = Object.assign({}, node.credentials, { headers: old.headers });
+                if (typeof RED.nodes.addCredentials === 'function') {
+                    Promise.resolve(RED.nodes.addCredentials(node.id, node.credentials)).catch(e => node.warn('Could not keep the headers: ' + e.message));
+                }
+                node.log('Took over the headers of ' + from);
+            }
+        }
+        if (from && config.auth === 'user') {
+            try {
+                const store = tokens();
+                const old = store.get(from);
+                if (old && !store.get(node.id)) {
+                    store.set(node.id, old);
+                    store.delete(from);
+                    node.log('Took over the login kept for ' + from);
+                }
+            } catch (e) {
+                node.warn('Could not take over the login of ' + from + ': ' + e.message);
+            }
+        }
+
+        // The connection for an agent with identity `agentIdentity` (an Agent identity node's id).
+        // Throws when there is none to be had; the MCP Client shows the reason.
+        node.connectionFor = (agentIdentity) => {
+            if (local) {
+                if (!config.provider) throw new Error('No MCP server chosen in ' + label);
+                if (!conns.has('')) {
+                    const s = localSource(() => RED.nodes.getNode(config.provider), label);
+                    conns.set('', { source: s, served: s });
+                }
+                return conns.get('');
+            }
+            let key = '';
+            let identity = config.identity;
+            if (node.needsAgentIdentity) {
+                if (!agentIdentity) throw new Error(label + ' uses the identity of the agent, and this agent has none');
+                key = identity = agentIdentity;
+            }
+            if (conns.has(key)) return conns.get(key);
+            const c = createRemoteConnection({
+                RED, owner: node, config, label, identity, tokens, key: node.id,
+                onLogin: s => { for (const h of [...loginListeners]) h(s); }
+            });
+            conns.set(key, c);
+            return c;
+        };
+        if (!local && config.auth === 'user') {
+            node.userLogin = {
+                status: () => node.connectionFor('').login.status(),
+                start: () => node.connectionFor('').login.start(),
+                logout: () => {
+                    const c = node.connectionFor('');
+                    c.login.logout();
+                    c.client.close().catch(() => {});
+                }
+            };
+        }
+        node.on('close', function (done) {
+            Promise.all([...conns.values()].map(c => (typeof c.close === 'function' ? c.close() : null)))
+                .then(() => done(), () => done());
+        });
+    }
+
     function AgentMcp(config) {
         RED.nodes.createNode(this, config);
         const node = this;
         const access = createAccess(config.access);
-        const connection = config.connection === 'remote' ? 'remote' : 'local';
-        let source = null;
-        let client = null;
-        let auth = null;
-        let login = null;
-        let error = null;
-        const person = String(config.person || '').trim();
-
-        if (connection === 'local') {
-            const providerId = config.provider;
-            const label = config.name || (() => { const c = configOf(providerId); return c ? providerLabel(c) : 'local MCP'; })();
-            if (!providerId) error = new Error('No MCP server chosen');
-            else source = localSource(() => RED.nodes.getNode(providerId), label);
-        } else {
-            try {
-                const headers = config.auth === 'headers' ? parseHeaders(node.credentials && node.credentials.headers) : {};
-                for (const k of Object.keys(headers)) headers[k] = resolveEnv(RED, node, headers[k]);
-                // Asked for on every use, so a redeployed identity is picked up.
-                const identity = () => {
-                    const id = RED.nodes.getNode(config.identity);
-                    if (!id || typeof id.oauthClient !== 'function') throw new Error('The agent identity is not deployed');
-                    return id.oauthClient();
-                };
-                if (config.auth === 'oauth') {
-                    if (!config.identity) throw new Error('No agent identity chosen');
-                    auth = createServerAuth({ url: config.url, scope: String(config.scope || '').trim(), identity });
-                } else if (config.auth === 'user') {
-                    if (!config.identity) throw new Error('No OAuth client (agent identity) chosen');
-                    if (!person) throw new Error('No person named for the login');
-                    login = createUserAuth({
-                        url: config.url,
-                        scope: String(config.scope || '').trim(),
-                        identity,
-                        store: tokens(),
-                        key: node.id,
-                        person,
-                        sub: resolveEnv(RED, node, config.personSub || '').trim(),
-                        onChange: s => showLogin(s)
-                    });
-                    auth = login;
-                }
-                client = createMcpClient({
-                    url: config.url,
-                    headers,
-                    auth,
-                    timeoutMs: (Number(config.timeout) || 60) * 1000,
-                    toolsTtlMs: (config.cacheSeconds === '' || config.cacheSeconds === undefined
-                        ? 300 : Number(config.cacheSeconds)) * 1000,
-                    clientInfo: { name: 'node-red-contrib-agents', version: pkg.version }
-                });
-                source = remoteSource(client, config.name || config.url);
-                if (login) {
-                    source = loginSource(source, { login, person, sub: resolveEnv(RED, node, config.personSub || '').trim(),
-                        label: config.name || config.url, key: node.id, register: logins.register });
-                }
-            } catch (e) {
-                error = e;
-            }
-        }
+        // Before 0.19.0 an MCP Client could hold a connection of its own; such a node now says so.
+        const error = config.server ? null
+            : new Error(config.connection === 'local' || config.connection === 'remote' || config.url || config.provider
+                ? 'Choose an MCP server node: the connection moved there in 0.19.0' : 'No MCP server node chosen');
         if (error) {
-            node.error('MCP Client "' + (config.name || config.url || config.provider || node.id) + '": ' + error.message);
-            node.status({ fill: 'red', shape: 'ring', text: error.message.slice(0, 40) });
+            node.error('MCP Client "' + (config.name || node.id) + '": ' + error.message);
+            node.status({ fill: 'red', shape: 'ring', text: 'no MCP server node' });
         }
 
-        const unavailable = () => ({
-            label: config.name || node.id,
-            list: async () => { throw error; },
-            call: async () => ({ isError: true, content: [{ type: 'text', text: error.message }] })
+        const serverNode = () => {
+            const s = RED.nodes.getNode(config.server);
+            if (!s || typeof s.connectionFor !== 'function') throw new Error('The MCP server node is not deployed');
+            return s;
+        };
+        const label = () => { try { return config.name || serverNode().label; } catch { return config.name || node.id; } };
+        // The connection for the agent that asks: agentCtx = { identity, agent } from the agent node.
+        const conn = (agentCtx) => {
+            if (error) throw error;
+            return serverNode().connectionFor(agentCtx && agentCtx.identity);
+        };
+        const unavailable = (e) => ({
+            label: label(),
+            list: async () => { throw e; },
+            call: async () => ({ isError: true, content: [{ type: 'text', text: e.message }] })
         });
-        const offered = source ? withAccess(source, access) : null;
 
         // The prefix is the agent's business, not the server's: names are matched against the
         // approved list and sent to the server without it.
         const prefix = String(config.toolPrefix || '').trim();
-        node.agentToolSource = () => Object.assign({}, offered || unavailable(), prefix ? { prefix } : {});
-        // Every tool with whether it is approved, for the editor's list.
-        node.listAllTools = async (opts) => {
-            if (!source) throw error;
-            const tools = await source.list(undefined, opts);
-            return tools.map(t => Object.assign({}, t, { approved: access.allows(t.name) }));
+        node.agentToolSource = (agentCtx) => {
+            let offered;
+            try { offered = withAccess(conn(agentCtx).source, access); } catch (e) { offered = unavailable(e); }
+            return Object.assign({}, offered, prefix ? { prefix } : {});
         };
-        // Who the last OAuth token was for, its scope and expiry; never the token.
-        node.authInfo = () => (auth ? auth.describe() : null);
-        // The person's login, for the editor's buttons.
-        if (login) {
-            node.userLogin = {
-                status: () => login.status(),
-                start: () => login.start(),
-                logout: () => {
-                    login.logout();
-                    if (client) client.close().catch(() => {});
+
+        // The server's instructions and the node's own text, in the prompt or as a skill
+        // (lib/server-instructions.js). A server that cannot be reached, or waits for a login, adds
+        // nothing of its own here — the tool list already says what is wrong — and the own text
+        // still goes.
+        const instructionsMode = modeOf(config.serverInstructions);
+        const withServer = config.includeServerInstructions !== false;
+        const ownText = String(config.ownInstructions || '').trim();
+        const instructionsDescription = String(config.instructionsDescription || '').trim();
+        if (instructionsMode !== 'off') {
+            node.agentServerInstructions = async (signal, agentCtx) => {
+                // A skill has the name the model loads it by; in the prompt the node's name heads it.
+                const name = (instructionsMode === 'skill' && String(config.instructionsName || '').trim()) || label();
+                const out = { mode: instructionsMode, name, description: instructionsDescription, text: ownText };
+                if (!withServer) return out;
+                let served;
+                try { served = conn(agentCtx).served; } catch { return out; }
+                if (!served || typeof served.instructions !== 'function') return out;
+                // At most INSTRUCTIONS_WAIT_MS: the run waits for this before it lists the tools, and a
+                // server that hangs would otherwise cost the run its timeout twice.
+                let timer;
+                try {
+                    const text = await Promise.race([
+                        served.instructions(signal),
+                        new Promise(resolve => { timer = setTimeout(() => resolve(''), INSTRUCTIONS_WAIT_MS); })
+                    ]);
+                    out.text = combine(text, ownText);
+                } catch {
+                    // Nothing from the server: the same failure shows on the tool list and the status.
+                } finally {
+                    clearTimeout(timer);
                 }
+                return out;
             };
         }
 
-        // A login waiting for the person, or missing; once made, the tools are listed again.
-        function showLogin(s) {
+        // For the status and the editor: the agents wired to this node, and the identity to list the
+        // tools as when the server uses the agent's (the first wired agent that has one).
+        const usedBy = () => {
+            const agents = agentsWiredTo(RED, node);
+            const withId = agents.find(a => a.identity);
+            return { agents, identity: withId ? withId.identity : '', agent: withId ? (withId.name || withId.id) : '' };
+        };
+        const editorConn = () => conn(usedBy());
+        node.wiredIdentity = () => usedBy().identity;
+
+        // The instructions as the server gives them, for the editor.
+        node.serverInstructionsText = async () => {
+            const c = editorConn();
+            return c.served && typeof c.served.instructions === 'function' ? c.served.instructions() : '';
+        };
+        // Every tool with whether it is approved, for the editor's list.
+        node.listAllTools = async (opts) => {
+            const tools = await editorConn().source.list(undefined, opts);
+            return tools.map(t => Object.assign({}, t, { approved: access.allows(t.name) }));
+        };
+        // Who the last OAuth token was for, its scope and expiry; never the token.
+        node.authInfo = () => {
+            let c;
+            try { c = editorConn(); } catch { return null; }
+            return c.auth ? c.auth.describe() : null;
+        };
+
+        // The server's person's login, waiting or missing; once made, the tools are listed again.
+        function showLogin(s, person) {
             if (s.state === 'pending') node.status({ fill: 'yellow', shape: 'ring', text: 'waiting for ' + person + ' to log in' });
             else if (s.state === 'login') node.status({ fill: 'red', shape: 'ring', text: 'login needed: ' + person });
             else refreshStatus();
             if (s.state === 'login' && s.error) node.warn('Login for ' + person + ': ' + s.error);
         }
+        let offLogin = null;
+        if (!error) {
+            try {
+                const s = serverNode();
+                if (s.userLogin) offLogin = s.onLogin(st => showLogin(st, String(s.connectionFor('').person || '')));
+            } catch { /* shown by the status */ }
+        }
 
         // The status says how many tools the agent gets and whether new ones wait for approval.
         // Asked once the flows have started: providers in this Node-RED register their tools as
-        // their own nodes start, which may be after this one.
+        // their own nodes start, which may be after this one. On a server that uses the agent's
+        // identity, the tools are listed as the first wired agent, and an agent without an identity
+        // is named.
         const refreshStatus = async () => {
-            if (!source) return;
+            if (error) return;
+            let c;
             try {
-                const tools = await source.list(undefined, { refresh: true });
+                if (serverNode().needsAgentIdentity) {
+                    const u = usedBy();
+                    const missing = u.agents.filter(a => !a.identity).map(a => a.name || a.id);
+                    if (missing.length) return node.status({ fill: 'red', shape: 'ring', text: 'no identity: ' + missing.join(', ') });
+                    if (!u.identity) return node.status({ fill: 'grey', shape: 'ring', text: 'wired to no agent' });
+                }
+                c = editorConn();
+                const tools = await c.source.list(undefined, { refresh: true });
                 const s = access.summarize(tools);
                 node.status({ fill: s.unreviewed.length ? 'yellow' : 'green', shape: 'dot', text: statusText(s) });
             } catch (e) {
-                if (e && e.code === 'login_required') return showLogin(login ? login.status() : { state: 'login' });
+                if (e && e.code === 'login_required') {
+                    return showLogin(c && c.login ? c.login.status() : { state: 'login' }, (c && c.person) || '');
+                }
                 node.status({ fill: 'red', shape: 'ring', text: String(e.message).slice(0, 40) });
             }
         };
@@ -205,13 +308,17 @@ module.exports = function (RED) {
 
         node.on('close', function (done) {
             offFlowsStarted(onStarted);
-            if (login) login.close();
-            if (!client) return done();
-            client.close().then(() => done(), () => done());
+            if (offLogin) offLogin();
+            done();
         });
     }
 
     RED.nodes.registerType('ftb-agent-mcp', AgentMcp, {
+        // No longer used by the node (0.19.0): kept so Node-RED keeps an old node's headers until the
+        // MCP server it moved to has taken them over (movedFrom).
+        credentials: { headers: { type: 'text' } }
+    });
+    RED.nodes.registerType('ftb-agent-mcp-server', AgentMcpServer, {
         // Text since 0.15.0, so the editor's list can show the rows (see agent-mcp.html).
         credentials: { headers: { type: 'text' } }
     });
@@ -233,15 +340,17 @@ module.exports = function (RED) {
         const n = RED.nodes.getNode(req.params.id);
         if (!isProvider(n)) return res.status(404).json({ error: 'That MCP server is not deployed.' });
         try {
-            const tools = await localSource(() => n, '').list();
-            res.json({ tools });
+            const local = localSource(() => n, '');
+            const tools = await local.list();
+            let instructions = '';
+            try { instructions = await local.instructions(); } catch { /* shown as none */ }
+            res.json({ tools, instructions });
         } catch (e) {
             res.status(502).json({ error: e.message });
         }
     });
 
-    // A deployed MCP Client's tools, with the saved connection (a remote server's headers are a
-    // credential the editor does not have).
+    // A deployed MCP Client's tools, through its server as the client's agents reach it.
     RED.httpAdmin.get('/ftb-agent-mcp/:id/tools', RED.auth.needsPermission('flows.read'), async function (req, res) {
         const n = RED.nodes.getNode(req.params.id);
         if (!n || typeof n.listAllTools !== 'function') {
@@ -249,7 +358,37 @@ module.exports = function (RED) {
         }
         try {
             const tools = await n.listAllTools({ refresh: true });
-            res.json({ tools, auth: typeof n.authInfo === 'function' ? n.authInfo() : null });
+            let instructions = '';
+            try { instructions = typeof n.serverInstructionsText === 'function' ? await n.serverInstructionsText() : ''; } catch { /* shown as none */ }
+            res.json({ tools, instructions, auth: typeof n.authInfo === 'function' ? n.authInfo() : null });
+        } catch (e) {
+            res.status(502).json({ error: e.message });
+        }
+    });
+
+    // A deployed MCP server's tools, for the MCP Client's editor before (or after) the client is
+    // deployed. On a server that uses the identity of the agent that asks, the identity is the one of
+    // the first agent wired to the deployed client (?client=id).
+    RED.httpAdmin.get('/ftb-agent-mcp-server/:id/tools', RED.auth.needsPermission('flows.read'), async function (req, res) {
+        const s = RED.nodes.getNode(req.params.id);
+        if (!s || typeof s.connectionFor !== 'function') {
+            return res.status(404).json({ error: 'Deploy the MCP server node first: the list uses its deployed connection.' });
+        }
+        let identity = '';
+        if (s.needsAgentIdentity) {
+            const client = req.query.client ? RED.nodes.getNode(String(req.query.client)) : null;
+            identity = client && typeof client.wiredIdentity === 'function' ? client.wiredIdentity() : '';
+            if (!identity) {
+                return res.status(409).json({ error: s.label + ' uses the identity of the agent that asks: wire this MCP Client '
+                    + 'to an agent with an Identity and deploy, then fetch again.' });
+            }
+        }
+        try {
+            const c = s.connectionFor(identity);
+            const tools = await c.source.list(undefined, { refresh: true });
+            let instructions = '';
+            try { instructions = c.served && typeof c.served.instructions === 'function' ? await c.served.instructions() : ''; } catch { /* shown as none */ }
+            res.json({ tools, instructions, auth: c.auth && typeof c.auth.describe === 'function' ? c.auth.describe() : null });
         } catch (e) {
             res.status(502).json({ error: e.message });
         }
@@ -259,7 +398,7 @@ module.exports = function (RED) {
     function loginOf(req, res) {
         const n = RED.nodes.getNode(req.params.id);
         if (!n || !n.userLogin) {
-            res.status(404).json({ error: 'Deploy the MCP Client with OAuth (user) first.' });
+            res.status(404).json({ error: 'Deploy the MCP server node with OAuth (a person\'s login) first.' });
             return null;
         }
         return n.userLogin;
