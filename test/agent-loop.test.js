@@ -25,6 +25,25 @@ const toolset = (impl) => ({
 });
 
 describe('lib/agent-loop', function () {
+    it('ends the run after the round of a tool whose result carries endTurn, without another model call (0.21.0)', async function () {
+        const chat = scripted([
+            { role: 'assistant', content: null, tool_calls: [toolCall('1', 'get', {}), toolCall('2', 'slow', {})] },
+            { role: 'assistant', content: 'never reached' }
+        ]);
+        const result = await runAgent({ chat, input: 'q', toolset: toolset(async name => name === 'slow'
+            ? { content: [{ type: 'text', text: 'Reported.' }], endTurn: { text: 'found X\n\nmissing Y', data: { missing: 'Y' } } }
+            : { content: [{ type: 'text', text: 'ok' }] }) });
+        assert.strictEqual(chat.seen.length, 1);
+        assert.strictEqual(result.text, 'found X\n\nmissing Y');
+        assert.deepStrictEqual(result.ended, { missing: 'Y' });
+        assert.strictEqual(result.toolCalls.length, 2);
+        // A failing tool does not end the run.
+        const chat2 = scripted([{ role: 'assistant', content: null, tool_calls: [toolCall('1', 'get', {})] }, { role: 'assistant', content: 'after' }]);
+        const r2 = await runAgent({ chat: chat2, input: 'q', toolset: toolset(async () => ({ isError: true, content: [{ type: 'text', text: 'no' }], endTurn: { text: 'x' } })) });
+        assert.strictEqual(r2.text, 'after');
+        assert.strictEqual(r2.ended, undefined);
+    });
+
     it('gives the first call of a round the model\'s own text as note, trimmed to 200 characters', async function () {
         const chat = scripted([
             { role: 'assistant', content: '  Söker efter listan.  ', tool_calls: [toolCall('1', 'get', {}), toolCall('2', 'slow', {})] },

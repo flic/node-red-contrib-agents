@@ -1,0 +1,41 @@
+<script type="text/html" data-template-name="ftb-agent-dispatcher-out">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Dispatcher Out">
+    </div>
+</script>
+
+<script type="text/html" data-help-name="ftb-agent-dispatcher-out">
+    <p>Hands a specialist's answer, or its status line, back to the <strong>Dispatcher</strong> that owns
+    the question (<em>Owns the question</em>). Wire an agent's answer output here, and its status lines
+    — one Dispatcher Out where the status lines meet is enough for every agent.</p>
+    <p>The dispatcher is found by <code>msg._dispatchId</code> alone, so the node has nothing to
+    configure and serves every dispatcher. A message without it, or for a question already answered
+    or given up, is passed over quietly and counted in the status: the node can sit beside a
+    specialist's own Conversation Out and MCP Out, which pass the dispatcher's messages over in turn.</p>
+    <h3>Inputs</h3>
+    <dl class="message-properties">
+        <dt>_dispatchId <span class="property-type">string</span></dt>
+        <dd>Set by the dispatcher on the message the specialist got; the agent passes it on.</dd>
+        <dt>progress <span class="property-type">object</span></dt>
+        <dd>Present on a status line (an agent's second output): it goes to the person waiting, through
+        the dispatcher, with the specialist's name first.</dd>
+        <dt>dispatchReport <span class="property-type">object</span></dt>
+        <dd><code>{ done, missing }</code> when the specialist handed the question back
+        (<code>report_back</code>).</dd>
+    </dl>
+</script>
+
+<script type="text/javascript">
+    RED.nodes.registerType('ftb-agent-dispatcher-out', {
+        category: 'AI agents',
+        color: '#b3b3ff',
+        paletteLabel: 'Dispatcher Out',
+        defaults: { name: { value: '' } },
+        inputs: 1,
+        outputs: 0,
+        align: 'right',
+        icon: 'font-awesome/fa-reply',
+        label: function () { return this.name || 'Dispatcher Out'; }
+    });
+</script>

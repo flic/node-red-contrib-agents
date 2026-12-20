@@ -5,6 +5,9 @@
 // msg.reaction = { emoji } and a SILENT answer an empty payload, for the channel's out node.
 //
 // The message goes on without the history: msg.conversation keeps { id, thread, caller, turn, isNew }.
+//
+// An answer for a dispatcher (msg._dispatchId, 0.21.0) is passed over: the dispatcher owns the turn
+// and writes it with its own answer, so a specialist's own Conversation Out stays quiet then.
 
 const { parseReply } = require('../lib/conversation-text');
 
@@ -14,8 +17,14 @@ module.exports = function (RED) {
         const node = this;
         const conv = RED.nodes.getNode(config.conversation);
         if (!conv) node.status({ fill: 'red', shape: 'ring', text: 'no conversation' });
+        let passed = 0;
 
         node.on('input', async function (msg, send, done) {
+            if (typeof msg._dispatchId === 'string') {
+                passed += 1;
+                node.status({ fill: 'grey', shape: 'ring', text: passed + ' for a dispatcher, passed over' });
+                return done();
+            }
             if (!conv) return done(new Error('No Conversation configured'));
             let result = { written: false, closed: false };
             try {

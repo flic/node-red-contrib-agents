@@ -38,6 +38,24 @@
     </div>
     <input type="hidden" id="node-input-outputs">
 
+    <div class="form-row">
+        <label for="node-input-owns" style="width:auto;"><i class="fa fa-handshake-o"></i>
+            <input type="checkbox" id="node-input-owns" style="display:inline-block; width:auto; vertical-align:top; margin:0 6px;">
+            Owns the question: the answers come back through Dispatcher Out</label>
+    </div>
+    <div class="ftb-owns-rows" style="padding-left:24px;">
+        <div class="form-row">
+            <label for="node-input-rounds"><i class="fa fa-repeat"></i> Rounds</label>
+            <input type="text" id="node-input-rounds" style="width:60px">
+            <span style="margin-left:12px;"><i class="fa fa-hourglass-half"></i> Time budget (s)</span>
+            <input type="text" id="node-input-budget" style="width:60px">
+        </div>
+        <div class="form-row">
+            <label for="node-input-sumUp"><i class="fa fa-compress"></i> Sums up</label>
+            <select id="node-input-sumUp" style="width:70%"></select>
+        </div>
+    </div>
+
     <div class="form-row" style="margin-bottom:4px;">
         <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
         <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top; margin-left:24px;">
@@ -101,6 +119,32 @@
     other with a warning (<code>msg.dispatch.agent.fallback</code>), unless <strong>On error</strong>
     raises it to a Catch node. A message that has already passed the dispatcher is always an error.</p>
 
+    <h3>Owns the question</h3>
+    <p>Ticked, the dispatcher keeps the question until it is answered. It keeps the message it got — and
+    with it where to answer: <code>_mcpCallId</code>, <code>msg.spectrum</code>, the conversation's turn —
+    and sends each specialist a new message with only what it needs: the question or a task, who asks
+    (<code>jwtClaims</code>, the caller), <code>msg.dispatch</code> with mode <code>owned</code>, and
+    <code>_dispatchId</code>. Wire the specialists' answer outputs, and their status lines, to a
+    <strong>Dispatcher Out</strong>: it hands them back to the dispatcher they belong to. The other Out
+    nodes pass such messages over, so a specialist's own Conversation Out and MCP Out stay where they are.</p>
+    <ul>
+        <li>One answer that was not handed back goes on <strong>as it is</strong>, without a model call:
+        a handoff costs what it costs without owning.</li>
+        <li>A specialist that cannot do all of it calls <code>report_back</code> (it gets the tool only
+        from such a dispatcher) with what it found and what is missing. The dispatcher's model then gives
+        the missing part to another specialist, or has the answers summed up.</li>
+        <li>Several answers are summed up by the route under <strong>Sums up</strong> (other by default):
+        it gets the question and each answer as a task, and writes the answer to the person — with the
+        persona the agent has. The dispatcher never writes one itself.</li>
+        <li><strong>Rounds</strong> (3) and <strong>Time budget</strong> (240 s) limit a question; after the
+        budget, what has come in is the answer, with who did not answer.</li>
+        <li>A specialist's call that needs approval: the request goes to the person as the answer, and the
+        approving message goes straight to that specialist.</li>
+    </ul>
+    <p>The answer leaves on the output after the routes', with the message as it came in — wire it to
+    Conversation Out and on to MCP Out or Spectrum Out. Status lines leave on the last output: the
+    specialists' lines with their name first, and the dispatcher's own ("Asking …", "Summing up").</p>
+
     <h3>Routes</h3>
     <p>A name and a description per route. The description is what the model chooses by — a route
     without one is not offered, and the status says so: in the LibreChat lab a target known only by its
@@ -144,12 +188,19 @@
             inputType:   { value: 'msg' },
             timeout:     { value: '60', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             onError:     { value: 'output' },
+            owns:        { value: false },
+            rounds:      { value: '3', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            budget:      { value: '240', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            sumUp:       { value: '' },
             outputs:     { value: 2 }
         },
         inputs: 1,
         outputs: 2,
         outputLabels: function (i) {
             if (i === 0) return 'other';
+            const n = (this.routes || []).length;
+            if (this.owns && i === n + 1) return 'answer';
+            if (this.owns && i === n + 2) return 'status lines';
             const r = (this.routes || [])[i - 1];
             return r ? (r.name || 'route ' + i) + (r.description ? '' : ' (no description: not offered)') : '';
         },
@@ -168,10 +219,37 @@
                     $(this).find('.ftb-route-index').text(i + 2);
                 });
                 for (const k of Object.keys(removed)) map[k] = -1;
+                // Owning adds the answer and status outputs after the routes; they move with the count.
+                const oldN = (node.routes || []).length;
+                const newN = $('#node-input-route-container').editableList('items').length;
+                const owns = $('#node-input-owns').is(':checked');
+                if (node.owns === true) {
+                    map[oldN + 1] = owns ? newN + 1 : -1;
+                    map[oldN + 2] = owns ? newN + 2 : -1;
+                } else if (owns) {
+                    map._answer = newN + 1;
+                    map._status = newN + 2;
+                }
                 outputMap.val(JSON.stringify(map));
+                fillSumUp();
             };
             const removed = {};
             let added = 0;
+            const fillSumUp = () => {
+                const sel = $('#node-input-sumUp');
+                const current = sel.val() === null ? (node.sumUp || '') : sel.val();
+                sel.empty().append($('<option>', { value: '' }).text('other (output 1)'));
+                $('#node-input-route-container').editableList('items').each(function () {
+                    const n = String($(this).find('.ftb-route-name').val() || '').trim();
+                    if (n && n !== 'other') sel.append($('<option>', { value: n }).text(n));
+                });
+                sel.val(sel.find('option[value="' + current.replace(/"/g, '\\"') + '"]').length ? current : '');
+            };
+            $('#node-input-owns').on('change', function () {
+                $('.ftb-owns-rows').toggle(this.checked);
+                remap();
+            });
+            $('.ftb-owns-rows').toggle(node.owns === true);
             // Other is route 1 and fixed: shown first, its name not editable, only its description.
             $('.ftb-route-other-arrow').on('click', function (e) {
                 e.preventDefault();
@@ -216,6 +294,9 @@
                 removable: true
             });
             (node.routes || []).forEach((r, i) => $('#node-input-route-container').editableList('addItem', { r, i }));
+            $('#node-input-route-container').on('change', '.ftb-route-name', fillSumUp);
+            $('#node-input-sumUp').val(node.sumUp || '');
+            fillSumUp();
 
             $('#node-input-input').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str'],
                 typeField: '#node-input-inputType' });

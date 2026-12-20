@@ -16,6 +16,10 @@
 // answered as any question; a delegated task (msg.parts set) is run without history; and after a
 // Join, a payload of { route: answer } with msg.dispatch.question is summed up. (Another agent
 // reached through MCP In on a local MCP server is still a tool like any other.)
+// From a dispatcher that owns the question (0.21.0, msg.dispatch.mode 'owned', msg._dispatchId) the
+// agent answers as any question, with the history it is given but without writing it, and gets
+// report_back (lib/report-back.js) to hand the question back; msg.dispatchReport is then set. The
+// answer goes to Dispatcher Out; the other Out nodes pass such a message over.
 //
 // Confirmation (lib/confirm.js): a call to a tool its MCP Client marks "confirm" waits for a person.
 // With the approval output (4) wired the request goes out there, and the run waits a while for
@@ -37,6 +41,7 @@ const { fromServers } = require('../lib/server-instructions');
 const { buildSystemPrompt } = require('../lib/template');
 const { joinedInput } = require('../lib/dispatch');
 const { approvePattern, renderRequest, notMadeNote, isApprovalAnswer } = require('../lib/confirm');
+const { ownedPrompt, reportBackSource } = require('../lib/report-back');
 const logins = require('../lib/logins');
 
 const APPROVAL_PORT = 3;
@@ -80,6 +85,7 @@ function progressLine(p, lang) {
 function dispatchRole(msg) {
     const d = msg.dispatch;
     if (!d || typeof d !== 'object') return null;
+    if (d.mode === 'owned' && typeof msg._dispatchId === 'string') return 'owned';
     if (d.mode === 'delegate' && msg.parts) return 'task';
     if (d.mode === 'delegate' && typeof d.question === 'string' && msg.payload
         && typeof msg.payload === 'object' && !Array.isArray(msg.payload)) return 'summary';
@@ -172,8 +178,9 @@ module.exports = function (RED) {
         async function converse(c) {
             c.shown = new Set();
             const { sources, skills, blocks, warnings: wiredWarnings } = await wired(c.signal);
-            const toolset = await buildToolset(skills.length ? sources.concat(skillSource(skills)) : sources,
-                c.signal, { reserved: [SEARCH_TOOL], ctx: c.toolCtx });
+            const all = sources.concat(skills.length ? [skillSource(skills)] : [],
+                c.role === 'owned' ? [reportBackSource()] : []);
+            const toolset = await buildToolset(all, c.signal, { reserved: [SEARCH_TOOL], ctx: c.toolCtx });
             toolset.warnings.unshift(...wiredWarnings);
             for (const w of toolset.warnings) node.warn(w);
 
@@ -195,7 +202,8 @@ module.exports = function (RED) {
                 prefixTime: config.prefixTime !== false
             }) + knowledgePrompt(blocks)
                 + (context && !/\{\{\s*context\s*\}\}/.test(instructions) ? '\n\n' + context : '')
-                + skillsPrompt(skills) + (searchActive ? toolSearchPrompt(toolset, toolSearchNames) : '')
+                + skillsPrompt(skills) + (c.role === 'owned' ? ownedPrompt(c.msg.dispatch.from) : '')
+                + (searchActive ? toolSearchPrompt(toolset, toolSearchNames) : '')
                 + (toolset.unavailable.length ? '\n\n' + toolset.unavailable.join('\n') : '');
 
             const flow = approvalWired();
@@ -407,6 +415,11 @@ module.exports = function (RED) {
                     return done();
                 }
 
+                if (result.ended) {
+                    // Handed back to the dispatcher that owns the question.
+                    msg.dispatchReport = result.ended;
+                    info.reported = true;
+                }
                 msg.payload = withLogins(result.text, info);
                 if (lateApproval) delete msg.approval;
                 msg.agent = Object.assign(info, { stepLimitReached: result.stepLimitReached, durationMs: Date.now() - started });

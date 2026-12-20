@@ -1288,3 +1288,229 @@ describe('ftb-agent confirmation', function () {
             '[Not done: restart (Arcane) {"name":"web"} — the user did not approve it.]', 'what else?', 'Something else, then.']);
     });
 });
+
+// ── A dispatcher that owns the question (0.21.0) ─────────────────────────────────────────────────
+const DISPATCHER_OUT = path.join(__dirname, '..', 'nodes', 'agent-dispatcher-out.js');
+
+function createDispatcherOut(RED) {
+    delete require.cache[require.resolve(DISPATCHER_OUT)];
+    require(DISPATCHER_OUT)(RED);
+    const node = new EventEmitter();
+    RED.types['ftb-agent-dispatcher-out'].call(node, { id: 'dout' });
+    return node;
+}
+
+// Everything an owning dispatcher sends (it sends outside the input's send), by output, as it comes.
+function sent(node) {
+    const list = [];
+    node.on('sent', out => list.push(out));
+    return list;
+}
+const sentOn = (list, port) => list.map(o => o[port]).filter(Boolean).flatMap(m => [].concat(m));
+const back = (dout, m) => new Promise(resolve => dout.emit('input', m, () => {}, () => resolve()));
+const tick = () => new Promise(r => setImmediate(r));
+// The input of an owning dispatcher: it sends on its own, and calls done.
+const input = (node, m) => new Promise((resolve, reject) => node.emit('input', m, () => {}, err => (err ? reject(err) : resolve())));
+async function until(cond) {
+    for (let i = 0; i < 200 && !cond(); i++) await tick();
+    assert.ok(cond(), 'timed out waiting');
+}
+const reportCall = r => ({ role: 'assistant', content: null,
+    tool_calls: [{ id: 'r1', type: 'function', function: { name: 'report_back', arguments: JSON.stringify(r) } }] });
+
+describe('ftb-agent-dispatcher owning the question', function () {
+    // Outputs: 0 other, 1 Docker, 2 Node-RED, 3 Docs, 4 answer, 5 status lines.
+    const ANSWER = 4;
+    const STATUS = 5;
+
+    it('sends the specialist a new message without reply addresses, and its answer on as it is, with one model call', async function () {
+        const m = model([transfer('transfer_to_docker')]);
+        const RED = red({ model1: m }, []);
+        const node = createDispatcher(RED, { owns: true });
+        const dout = createDispatcherOut(RED);
+        const out = sent(node);
+        const msg = { payload: 'is caddy up?', _mcpCallId: 'call-1', spectrum: { spaceId: 'sp' }, jwtClaims: { sub: 'fredrik' },
+            context: '[Kanal: iMessage.]', conversation: { id: 's1', thread: 't', key: 'k', turn: 3, caller: 'fredrik', memory: true,
+                history: [{ role: 'user', content: 'earlier' }], language: 'sv' } };
+        await input(node, msg);
+        await until(() => sentOn(out, 1).length);
+        const task = sentOn(out, 1)[0];
+        assert.strictEqual(task.payload, 'is caddy up?');
+        assert.strictEqual(task._mcpCallId, undefined);
+        assert.strictEqual(task.spectrum, undefined);
+        assert.strictEqual(typeof task._dispatchId, 'string');
+        assert.deepStrictEqual([task.dispatch.mode, task.dispatch.kind, task.dispatch.from, task.dispatch.chain], ['owned', 'question', 'Bob', ['disp1']]);
+        assert.deepStrictEqual(task.jwtClaims, { sub: 'fredrik' });
+        assert.strictEqual(task.context, '[Kanal: iMessage.]');
+        assert.deepStrictEqual([task.conversation.thread, task.conversation.key, task.conversation.turn], [undefined, undefined, undefined]);
+        assert.deepStrictEqual(task.conversation.history, [{ role: 'user', content: 'earlier' }]);
+        assert.match(sentOn(out, STATUS)[0].payload, /^Frågar Docker$/);
+        assert.strictEqual(sentOn(out, STATUS)[0]._mcpCallId, 'call-1');
+
+        // A status line from the specialist goes out through the dispatcher, with its name first.
+        await back(dout, { topic: 'progress', payload: 'Använder list_containers', progress: { tool: 'list_containers' }, _dispatchId: task._dispatchId });
+        const relayed = sentOn(out, STATUS).at(-1);
+        assert.deepStrictEqual([relayed.payload, relayed._mcpCallId, relayed.spectrum], ['Docker: Använder list_containers', 'call-1', { spaceId: 'sp' }]);
+
+        await back(dout, Object.assign({}, task, { payload: 'Caddy is up.', agent: { id: 'docker', name: 'Docker' } }));
+        const answer = sentOn(out, ANSWER)[0];
+        assert.strictEqual(answer, msg);
+        assert.deepStrictEqual([answer.payload, answer._mcpCallId, answer.conversation.turn], ['Caddy is up.', 'call-1', 3]);
+        assert.deepStrictEqual([answer.dispatch.mode, answer.dispatch.route, answer.dispatch.agent.rounds], ['owned', 'Docker', 1]);
+        assert.strictEqual(m.seen.length, 1);
+
+        // Late: the question is answered, so Dispatcher Out passes it over.
+        await back(dout, { topic: 'progress', payload: 'late', progress: {}, _dispatchId: task._dispatchId });
+        await back(dout, { payload: 'no id' });
+        assert.strictEqual(sentOn(out, STATUS).at(-1).payload, 'Docker: Använder list_containers');
+        assert.deepStrictEqual(dout._status.text, '2 back, 2 passed over');
+    });
+
+    it('gives a part handed back to another specialist, then has other sum the answers up', async function () {
+        const m = model([
+            transfer('transfer_to_docker'),
+            delegate([{ route: 'Node-RED', task: 'Is the flow for caddy alerts deployed?' }]),
+            { role: 'assistant', content: null, tool_calls: [{ id: 's', type: 'function', function: { name: 'sum_up', arguments: '{}' } }] }
+        ]);
+        const RED = red({ model1: m }, []);
+        const node = createDispatcher(RED, { owns: true });
+        const dout = createDispatcherOut(RED);
+        const out = sent(node);
+        const msg = { payload: 'why no caddy alert?', _mcpCallId: 'c2', conversation: { id: 's1', thread: 't', history: [] } };
+        await input(node, msg);
+        await until(() => sentOn(out, 1).length);
+        const docker = sentOn(out, 1)[0];
+        await back(dout, Object.assign({}, docker, { payload: 'Caddy restarted at 03:07.\n\nWhether an alert flow exists.',
+            dispatchReport: { done: 'Caddy restarted at 03:07.', missing: 'Whether an alert flow exists.' }, agent: { name: 'Docker', reported: true } }));
+        await until(() => sentOn(out, 2).length);
+        const nr = sentOn(out, 2)[0];
+        assert.deepStrictEqual([nr.payload, nr.dispatch.kind, nr.dispatch.round, nr.conversation.history], ['Is the flow for caddy alerts deployed?', 'task', 2, []]);
+        assert.match(m.seen[1].messages.at(-1).content, /## Docker\nCaddy restarted[\s\S]*Handed back\. Missing: Whether an alert flow exists\./);
+        assert.deepStrictEqual(m.seen[1].tools.map(t => t.function.name), ['delegate', 'sum_up']);
+        assert.ok(sentOn(out, STATUS).some(s => s.payload === 'Docker: Whether an alert flow exists.'));
+
+        await back(dout, Object.assign({}, nr, { payload: 'No alert flow is deployed.', agent: { name: 'Node-RED' } }));
+        await until(() => sentOn(out, 0).length);
+        const sum = sentOn(out, 0)[0];
+        assert.strictEqual(sum.dispatch.kind, 'summary');
+        assert.match(sum.payload, /^The question: why no caddy alert\?[\s\S]*## Docker\n[\s\S]*\(Missing: [\s\S]*## Node-RED\nNo alert flow is deployed\.[\s\S]*Write the answer to the person/);
+        assert.ok(sentOn(out, STATUS).some(s => s.payload === 'Sammanfattar'));
+        await back(dout, Object.assign({}, sum, { payload: 'Caddy restarted, and no alert flow is deployed.', agent: { name: 'Fredrik' } }));
+        const answer = sentOn(out, ANSWER)[0];
+        assert.deepStrictEqual([answer.payload, answer._mcpCallId, answer.dispatch.agent.rounds, answer.dispatch.agent.routedTo],
+            ['Caddy restarted, and no alert flow is deployed.', 'c2', 2, ['Docker', 'Node-RED', 'other']]);
+    });
+
+    it('sums up at the round limit without asking the model, and answers with what came in after the time budget', async function () {
+        const m = model([delegate([{ route: 'Docker', task: 'containers?' }, { route: 'Node-RED', task: 'flows?' }])]);
+        const RED = red({ model1: m }, []);
+        const node = createDispatcher(RED, { owns: true, rounds: '1' });
+        const dout = createDispatcherOut(RED);
+        const out = sent(node);
+        await input(node, { payload: 'status?' });
+        await until(() => sentOn(out, 2).length);
+        await back(dout, Object.assign({}, sentOn(out, 1)[0], { payload: 'all up' }));
+        await back(dout, Object.assign({}, sentOn(out, 2)[0], { payload: 'no errors' }));
+        await until(() => sentOn(out, 0).length);
+        assert.strictEqual(sentOn(out, 0)[0].dispatch.kind, 'summary');
+        assert.strictEqual(m.seen.length, 1);
+        assert.match(sentOn(out, 0)[0].payload, /If something is still missing, say so plainly; otherwise do not mention it\.$/);
+
+        // Several answers, none handed back: summed up at once, also below the round limit.
+        const m3 = model([delegate([{ route: 'Docker', task: 'containers?' }, { route: 'Node-RED', task: 'flows?' }])]);
+        const RED3 = red({ model1: m3 }, []);
+        const node3 = createDispatcher(RED3, { owns: true });
+        const dout3 = createDispatcherOut(RED3);
+        const out3 = sent(node3);
+        await input(node3, { payload: 'status?' });
+        await until(() => sentOn(out3, 2).length);
+        await back(dout3, Object.assign({}, sentOn(out3, 1)[0], { payload: 'all up' }));
+        await back(dout3, Object.assign({}, sentOn(out3, 2)[0], { payload: 'no errors' }));
+        await until(() => sentOn(out3, 0).length);
+        assert.strictEqual(m3.seen.length, 1);
+
+        const m2 = model([delegate([{ route: 'Docker', task: 'containers?' }, { route: 'Node-RED', task: 'flows?' }])]);
+        const RED2 = red({ model1: m2 }, []);
+        const node2 = createDispatcher(RED2, { owns: true, budget: '1' });
+        const dout2 = createDispatcherOut(RED2);
+        const out2 = sent(node2);
+        await input(node2, { payload: 'status?', _mcpCallId: 'c3' });
+        await until(() => sentOn(out2, 1).length);
+        await back(dout2, Object.assign({}, sentOn(out2, 1)[0], { payload: 'all up' }));
+        await new Promise(r => setTimeout(r, 1100));
+        const answer = sentOn(out2, ANSWER)[0];
+        assert.deepStrictEqual([answer.payload, answer._mcpCallId, answer.dispatch.agent.expired], ['## Docker\nall up\n\nInget svar i tid från Node-RED.', 'c3', true]);
+        assert.match(node2._warnings.at(-1), /no answer from Node-RED/);
+    });
+
+    it('passes a call waiting for approval to the person, and the approving message straight to that specialist', async function () {
+        const m = model([transfer('transfer_to_docker')]);
+        const configs = [{ id: 'disp1', type: 'ftb-agent-dispatcher', wires: [[], ['dockerAgent'], [], [], [], []] },
+            { id: 'dockerAgent', type: 'ftb-agent', wires: [] }];
+        const RED = red({ model1: m, dockerAgent: { id: 'dockerAgent' } }, configs);
+        const node = createDispatcher(RED, { owns: true });
+        const dout = createDispatcherOut(RED);
+        const out = sent(node);
+        const conv = () => ({ id: 's1', thread: 't', turn: 1, memory: true, history: [] });
+        const msg = { payload: 'restart caddy', _mcpCallId: 'c4', conversation: conv() };
+        await input(node, msg);
+        await until(() => sentOn(out, 1).length);
+        const task = sentOn(out, 1)[0];
+        const pending = { id: 'p1', agentId: 'dockerAgent', agent: 'Docker', input: 'restart caddy', calls: [{ tool: 'container_action' }] };
+        await back(dout, Object.assign({}, task, { payload: 'Docker waits for your approval …', agent: { name: 'Docker', pending: { id: 'p1' } },
+            conversation: Object.assign({}, task.conversation, { pending }) }));
+        const answer = sentOn(out, ANSWER)[0];
+        assert.deepStrictEqual([answer.payload, answer.conversation.pending.id, answer.agent.pending.id], ['Docker waits for your approval …', 'p1', 'p1']);
+
+        const yes = { payload: 'ja', _mcpCallId: 'c5', conversation: Object.assign(conv(), { pending }) };
+        await input(node, yes);
+        await until(() => sentOn(out, 1).length === 2);
+        const approval = sentOn(out, 1)[1];
+        assert.deepStrictEqual([approval.payload, approval.dispatch.kind, approval.conversation.pending.id], ['ja', 'approval', 'p1']);
+        assert.deepStrictEqual([yes.conversation.pending, yes.conversation.input], [null, 'restart caddy']);
+        assert.strictEqual(m.seen.length, 1);
+        await back(dout, Object.assign({}, approval, { payload: 'Caddy restarted.', agent: { name: 'Docker' } }));
+        assert.deepStrictEqual([sentOn(out, ANSWER)[1].payload, sentOn(out, ANSWER)[1]._mcpCallId], ['Caddy restarted.', 'c5']);
+    });
+
+    it('works with a real agent: report_back ends its turn and comes back as dispatchReport', async function () {
+        const dm = model([transfer('transfer_to_docker'),
+            { role: 'assistant', content: null, tool_calls: [{ id: 's', type: 'function', function: { name: 'sum_up', arguments: '{}' } }] }]);
+        const am = model([reportCall({ done: 'Caddy runs.', missing: 'Whether the alert flow exists: a Node-RED question.' })]);
+        const RED = red({ model1: dm, model2: am }, []);
+        const node = createDispatcher(RED, { owns: true, routes: [{ name: 'Docker', description: 'Containers' }] });
+        const agent = createAgent(RED, { id: 'dockerAgent', name: 'Docker', model: 'model2', prefixTime: false, instructions: 'Docker things.' });
+        const dout = createDispatcherOut(RED);
+        const out = sent(node);
+        await input(node, { payload: 'why no alert?', _mcpCallId: 'c6' });
+        await until(() => sentOn(out, 1).length);
+        const { msg: answered } = await run(agent, sentOn(out, 1)[0]);
+        assert.deepStrictEqual(answered.dispatchReport, { done: 'Caddy runs.', missing: 'Whether the alert flow exists: a Node-RED question.' });
+        assert.strictEqual(answered.payload, 'Caddy runs.\n\nWhether the alert flow exists: a Node-RED question.');
+        assert.strictEqual(am.seen.length, 1);
+        assert.ok(am.seen[0].tools.some(t => t.function.name === 'report_back'));
+        assert.match(am.seen[0].messages[0].content, /## From a dispatcher\nThis question comes from Bob/);
+        await back(dout, answered);
+        // One specialist handed it back: the model is asked, chooses sum_up, and other gets the summary task.
+        await until(() => sentOn(out, 0).length);
+        assert.strictEqual(sentOn(out, 0)[0].dispatch.kind, 'summary');
+
+        // On its own the agent has no report_back.
+        const am2 = model([{ role: 'assistant', content: 'hi' }]);
+        const RED2 = red({ model2: am2 }, []);
+        const alone = createAgent(RED2, { model: 'model2', prefixTime: false, instructions: 'x' });
+        await run(alone, { payload: 'q' });
+        assert.strictEqual(am2.seen[0].tools, undefined);
+    });
+
+    it('Conversation Out passes over a message for a dispatcher', async function () {
+        const RED = red({}, []);
+        const c = conversation(RED, {});
+        let sentOut = false;
+        c.cout.emit('input', { payload: 'x', _dispatchId: 'd1', conversation: { thread: 't' } }, () => { sentOut = true; }, () => {});
+        await tick();
+        assert.strictEqual(sentOut, false);
+        assert.match(c.cout._status.text, /1 for a dispatcher, passed over/);
+        c.stop();
+    });
+});
