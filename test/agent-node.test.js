@@ -274,7 +274,7 @@ describe('ftb-agent node', function () {
         assert.strictEqual(m.seen[0].user, 'u1');
         assert.strictEqual(progress.length, 1);
         assert.strictEqual(progress[0].progress.label, 'Calling sl_departures');
-        assert.strictEqual(progress[0].payload, 'Använder sl_departures');
+        assert.strictEqual(progress[0].payload, 'Using sl_departures');
         assert.ok(!JSON.stringify(progress[0]).includes('Odenplan'));
     });
 
@@ -827,7 +827,7 @@ describe('ftb-agent with an MCP Client logged in as a person', function () {
         const mcp = createMcpNode(RED, nodes, { id: 'inbox', name: 'Inbox', connection: 'remote', url: 'https://inbox.example/mcp',
             auth: 'user', identity: 'ident', scope: 'mcp:inbox', person: 'peggy', personSub: 'sub-peggy', access: { mode: 'all' } });
         const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
-        const c = conversation(RED, { caller, callerType: 'str' });
+        const c = conversation(RED, { caller, callerType: 'str', language: 'sv' });
         const { msg } = await run(node, await c.say({ payload: 'nya mejl?', sessionId: 's' }));
         c.stop();
         mcp.emit('close', () => {});
@@ -860,7 +860,7 @@ describe('ftb-agent with an MCP Client logged in as a person', function () {
         assert.strictEqual(task.msg.payload, 'svar 2');
         const sum = await run(node, { payload: 'The question: nya mejl?\n\nThe specialists answered:\n\n## Peapod\nsvar 2', correlationId: 'corr-d',
             _dispatchId: 'd2', dispatch: { mode: 'orchestrator', kind: 'summary', question: 'nya mejl?' } });
-        assert.match(sum.msg.payload, /\n\nPeggy behöver logga in för Inbox innan den kan användas\.$/);
+        assert.match(sum.msg.payload, /\n\nPeggy needs to log in for Inbox before it can be used\.$/);
     });
 });
 
@@ -961,7 +961,9 @@ describe('ftb-agent-dispatcher as a router', function () {
 describe('ftb-agent-conversation nodes', function () {
     it('give the turn the channel\'s instruction and the protocol, tell the channel, take notes and resets, and read the reply', async function () {
         const RED = red({}, []);
-        const c = conversation(RED, { protocol: true, resetWith: '^/nystart$' },
+        // Notes are English; the protocol and the reset answer are the node's own, as a Swedish channel keeps them.
+        const c = conversation(RED, { protocol: true, resetWith: '^/nystart$', language: 'sv',
+            protocolText: '[Reaktioner: svara med [reagera: 👍] eller TYST.]', resetText: 'Kontexten är rensad. Nästa meddelande börjar om.' },
             { thread: 'spectrum.spaceId', instruction: '[Kanal: iMessage.]' });
         const cin = c.cin;
         const chat = (payload, extra) => Object.assign({ payload, spectrum: { spaceId: 'sp1', messageId: 'm1' }, jwtClaims: { sub: 'fredrik' } }, extra);
@@ -969,8 +971,8 @@ describe('ftb-agent-conversation nodes', function () {
         cin.emit('input', chat('Tvätten är klar.', { topic: 'note' }), () => {}, () => {});
         const turn = await c.say(chat('va?', { context: 'Known.' }));
         assert.strictEqual(turn.payload.split('\n\n')[1], 'va?');
-        assert.match(turn.payload, /^Du har skickat följande[\s\S]*- Tvätten är klar\./);
-        assert.match(turn.context, /^Known\.\n\n\[Kanal: iMessage\.\]\n\n\[Reaktioner:/);
+        assert.match(turn.payload, /^You have sent the following[\s\S]*- Tvätten är klar\./);
+        assert.match(turn.context, /^Known\.\n\n\[Kanal: iMessage\.\]\n\n\[Reaktioner: svara med/);
         assert.deepStrictEqual(c.events.map(e => [e.topic, e.typing, e.spectrum.spaceId, e.payload, e.conversation]), [['typing', true, 'sp1', undefined, undefined]]);
 
         const out = await c.done(Object.assign(turn, { payload: '[reagera: 👍] Tvättmaskinen.' }));
@@ -1366,7 +1368,7 @@ describe('ftb-agent-dispatcher as an orchestrator', function () {
         const sum = sentOn(out, 2)[0];
         assert.strictEqual(sum.dispatch.kind, 'summary');
         assert.match(sum.payload, /^The question: why no caddy alert\?[\s\S]*## Docker\n[\s\S]*\(Missing: [\s\S]*## Node-RED\nNo alert flow is deployed\.[\s\S]*Write the answer to the person/);
-        assert.ok(sentOn(out, STATUS).some(s => s.payload === 'Sammanfattar'));
+        assert.ok(sentOn(out, STATUS).some(s => s.payload === 'Summing up'));
         await back(dout, Object.assign({}, sum, { payload: 'Caddy restarted, and no alert flow is deployed.', agent: { name: 'Fredrik' } }));
         const answer = sentOn(out, ANSWER)[0];
         assert.deepStrictEqual([answer.payload, answer._mcpCallId, answer.dispatch.agent.rounds, answer.dispatch.agent.routedTo],
@@ -1411,7 +1413,7 @@ describe('ftb-agent-dispatcher as an orchestrator', function () {
         await back(dout2, Object.assign({}, sentOn(out2, 3)[0], { payload: 'all up' }));
         await new Promise(r => setTimeout(r, 1100));
         const answer = sentOn(out2, ANSWER)[0];
-        assert.deepStrictEqual([answer.payload, answer._mcpCallId, answer.dispatch.agent.expired], ['## Docker\nall up\n\nInget svar i tid från Node-RED.', 'c3', true]);
+        assert.deepStrictEqual([answer.payload, answer._mcpCallId, answer.dispatch.agent.expired], ['## Docker\nall up\n\nNo answer in time from Node-RED.', 'c3', true]);
         assert.match(node2._warnings.at(-1), /no answer from Node-RED/);
     });
 

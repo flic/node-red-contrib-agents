@@ -345,7 +345,12 @@ behind MCP In with *Expose claims* sees who asked.
 ### Conversation and memory
 
 Agents and dispatchers keep no memory. **Conversation In** before them and **Conversation Out**
-after them make a source a conversation, with the **Conversation** config node they share:
+after them make a source a conversation, with the **Conversation** config node they share. Its
+**Language** (English by default since 0.25.0, or Swedish) is the language of what agents and
+dispatchers write to the person — status lines, logins, timeouts — and goes with the turn as
+`msg.conversation.language`. What the nodes tell the model is always English, the notes and the reply
+protocol included (its text can be replaced), and the model answers in the language of the question. The
+reset answer, the one text the Conversation writes to the person, has a field of its own:
 
 ```
                         ┌─ typing, reset ─────────────────────────────────▶ channel out

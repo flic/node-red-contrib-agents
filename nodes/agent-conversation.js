@@ -12,7 +12,7 @@
 
 const { createConversation } = require('../lib/conversation');
 const { contextStore } = require('../lib/context-store');
-const { text } = require('../lib/conversation-text');
+const { RESET, NOTES, PROTOCOL } = require('../lib/conversation-text');
 
 const num = (v, dflt) => v === '' || v === undefined || v === null || isNaN(Number(v)) ? dflt : Number(v);
 
@@ -20,8 +20,10 @@ module.exports = function (RED) {
     function Conversation(config) {
         RED.nodes.createNode(this, config);
         const node = this;
-        const language = config.language === 'en' ? 'en' : 'sv';
-        const strings = text(language);
+        // The language of what agents and dispatchers write to the person (status lines, logins, timeouts),
+        // passed on with the turn: English unless Swedish is chosen (0.25.0; Swedish was the default before).
+        // The node's own texts do not depend on it.
+        const language = config.language === 'sv' ? 'sv' : 'en';
 
         node.memoryOn = config.memory !== false;
         // Where Conversation In reads the caller: a msg property, or a fixed text for a channel that
@@ -30,8 +32,8 @@ module.exports = function (RED) {
         node.caller = String(config.caller === undefined || config.caller === null ? '' : config.caller).trim()
             || (node.callerType === 'msg' ? 'jwtClaims.sub' : '');
         node.protocol = config.protocol === true;
-        node.protocolText = String(config.protocolText || '').trim() || strings.protocol;
-        node.resetText = strings.reset;
+        node.protocolText = String(config.protocolText || '').trim() || PROTOCOL;
+        node.resetText = String(config.resetText || '').trim() || RESET;
         node.resetPattern = null;
         if (config.resetWith) {
             try {
@@ -50,7 +52,7 @@ module.exports = function (RED) {
             dayBoundary: config.dayBoundary === true,
             windowMs: num(config.batchMs, 0),
             timeoutMs: num(config.timeout, 330) * 1000,
-            notesText: strings.notes,
+            notesText: NOTES,
             language,
             log: { info: t => node.log(t), warn: t => node.warn(t) }
         });

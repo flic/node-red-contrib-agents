@@ -75,7 +75,7 @@ const FALLBACK = { sv: tool => 'Använder ' + tool, en: tool => 'Using ' + tool 
 function progressLine(p, lang) {
     if (p.note) return p.note;
     if (!p.tool || p.label === 'Searching for tools') return null;
-    return (lang === 'en' ? FALLBACK.en : FALLBACK.sv)(p.tool);
+    return (lang === 'sv' ? FALLBACK.sv : FALLBACK.en)(p.tool);
 }
 
 // What a dispatcher's message asks of this agent.

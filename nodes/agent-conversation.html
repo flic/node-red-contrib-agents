@@ -41,6 +41,10 @@
         <label for="node-config-input-resetWith">&nbsp;&nbsp;Reset with</label>
         <input type="text" id="node-config-input-resetWith" style="width:70%" placeholder="^/nystart$ (empty: nothing resets)">
     </div>
+    <div class="form-row">
+        <label for="node-config-input-resetText">&nbsp;&nbsp;Reset answer</label>
+        <input type="text" id="node-config-input-resetText" style="width:70%" placeholder="The context is cleared. The next message starts over.">
+    </div>
 
     <div class="form-row">
         <label for="node-config-input-batchMs"><i class="fa fa-compress"></i> Batch</label>
@@ -60,15 +64,15 @@
     </div>
     <div class="form-row ftb-conv-protocol">
         <textarea id="node-config-input-protocolText" rows="5" style="width:100%; font-size:12px; resize:vertical;"
-            placeholder="the instruction for the agent; empty: the default in the language below"></textarea>
+            placeholder="the instruction for the agent; empty: the built-in one, in English"></textarea>
     </div>
     <div class="form-row">
         <label for="node-config-input-language"><i class="fa fa-language"></i> Language</label>
         <select id="node-config-input-language" style="width:120px">
-            <option value="sv">svenska</option>
             <option value="en">English</option>
+            <option value="sv">svenska</option>
         </select>
-        <span style="font-size:12px; color:#888;">the built-in texts</span>
+        <span style="font-size:12px; color:#888;">what agents and dispatchers write to the person</span>
     </div>
 </script>
 
@@ -105,8 +109,18 @@
         one gone cold is sent again in full. Without either, the thread is one session for as long as
         the memory keeps it. <strong>Reset with</strong> (a regular expression, case ignored) starts
         over: lines not yet sent, notes, the session and its memory go, and Conversation In says so on
-        its second output.</dd>
+        its second output with the <strong>Reset answer</strong> (empty: "The context is cleared. The next
+        message starts over.").</dd>
     </dl>
+
+    <h3>Language</h3>
+    <p>What agents and dispatchers write to the person themselves — status lines ("Using …", "Asking …",
+    "Summing up"), a login line, who did not answer in time. English by default (Swedish before 0.25.0); it
+    goes with the turn as <code>msg.conversation.language</code>.</p>
+    <p>What the nodes tell the model is always English: the notes, the reply protocol (unless its text is
+    replaced above), routing, rounds, summing up and <code>report_back</code>. The model answers in the
+    language of the question and of your instructions. The one text this node writes to the person is the
+    reset answer, which has a field of its own.</p>
 
     <h3>Memory</h3>
     <p>Questions and final answers, per caller and session, in global context under
@@ -147,7 +161,8 @@
             timeout:      { value: '330', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             protocol:     { value: false },
             protocolText: { value: '' },
-            language:     { value: 'sv' }
+            resetText:    { value: '' },
+            language:     { value: 'en' }
         },
         label: function () { return this.name || 'Conversation'; },
         oneditprepare: function () {

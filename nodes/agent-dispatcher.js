@@ -86,7 +86,7 @@ module.exports = function (RED) {
         const totalUsage = (q, u) => {
             for (const [k, v] of Object.entries(u || {})) if (typeof v === 'number') q.usage[k] = (q.usage[k] || 0) + v;
         };
-        const lang = q => (q.conv && q.conv.language === 'en' ? 'en' : 'sv');
+        const lang = q => (q.conv && q.conv.language === 'sv' ? 'sv' : 'en');
         const T = {
             asking: { sv: names => 'Frågar ' + names.join(' och '), en: names => 'Asking ' + names.join(' and ') },
             summing: { sv: () => 'Sammanfattar', en: () => 'Summing up' },
@@ -222,8 +222,8 @@ module.exports = function (RED) {
             }
             line(q, say(q, 'summing'));
             sendTasks(q, [{ route: summarizer, kind: 'summary', task: joinedInput(q.input, answers)
-                + '\n\nWrite the answer to the person who asked, from these answers. If something is still missing, say so plainly; '
-                + 'otherwise do not mention it.' }]);
+                + '\n\nWrite the answer to the person who asked, from these answers, in the language of the question. '
+                + 'If something is still missing, say so plainly; otherwise do not mention it.' }]);
         }
 
         async function coordinate(q) {

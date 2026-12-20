@@ -4,7 +4,7 @@
 
 const assert = require('node:assert');
 const { createConversation } = require('../lib/conversation');
-const { parseReply, text } = require('../lib/conversation-text');
+const { parseReply, PROTOCOL, RESET } = require('../lib/conversation-text');
 
 function memStore() {
     const data = new Map();
@@ -198,7 +198,7 @@ describe('lib/conversation-text', function () {
         assert.deepStrictEqual(parseReply('TYST'), { react: null, text: '' });
         assert.deepStrictEqual(parseReply('[reagera: 👍] silent'), { react: '👍', text: '' });
         assert.deepStrictEqual(parseReply('Write [reagera: 👍] first.'), { react: null, text: 'Write [reagera: 👍] first.' });
-        assert.match(text('sv').protocol, /\[reagera: 👍\]/);
-        assert.match(text('en').protocol, /\[react: 👍\]/);
+        assert.match(PROTOCOL, /\[react: 👍\][\s\S]*SILENT/);
+        assert.strictEqual(RESET, 'The context is cleared. The next message starts over.');
     });
 });
