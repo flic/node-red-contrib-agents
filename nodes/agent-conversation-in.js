@@ -7,6 +7,9 @@
 //
 // msg.topic "note": the text was sent to the person without the agent (a notification); it is laid
 // in front of the thread's next turn instead of starting one.
+//
+// The turn carries the Conversation it belongs to (msg.conversation.source, 0.24.0): a Conversation Out
+// of another one passes it over, so one answer output can be wired to every channel's Conversation Out.
 
 const { inputText } = require('./agent');
 
@@ -71,6 +74,7 @@ module.exports = function (RED) {
                 conv.engine.submit({
                     thread, text, msg, caller,
                     emit: m => {
+                        if (m.conversation && typeof m.conversation === 'object') m.conversation.source = conv.id;
                         const parts = [m.context, instruction, conv.protocol ? conv.protocolText : '']
                             .filter(p => typeof p === 'string' && p.trim());
                         if (parts.length) m.context = parts.join('\n\n');

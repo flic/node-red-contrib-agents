@@ -10,9 +10,13 @@
 </script>
 
 <script type="text/html" data-help-name="ftb-agent-conversation-out">
-    <p>The answer to a turn from <strong>Conversation In</strong>, wherever it comes from — an agent,
-    a specialist behind a Dispatcher, the agent that sums up after a Join. Wire every answer of the
-    conversation through it, with the same <strong>Conversation</strong>.</p>
+    <p>The answer to a turn from <strong>Conversation In</strong>, wherever it comes from — an agent, or a
+    Dispatcher's answer output. Wire every answer of the conversation through it, with the same
+    <strong>Conversation</strong>.</p>
+    <p>It acts on its own turns only and passes the rest over, counted in the status: a turn of another
+    Conversation, a message with no turn, and an agent's answer for a Dispatcher
+    (<code>msg._dispatchId</code>). So one answer output can be wired to the Conversation Out of every
+    channel — iMessage, MCP, voice — and each sends on only its own, with no switch in between.</p>
     <ul>
         <li>Writes the turn to the memory once: the question and the answer, and a cancelled call's
         note. A turn that ends waiting for approval is written when the call has been made or
@@ -24,8 +28,8 @@
         for the channel's out node. The memory keeps the answer as the agent wrote it.</li>
     </ul>
     <p>The message goes on without the history: <code>msg.conversation</code> keeps
-    <code>{ id, thread, turn, isNew }</code>. A message without <code>msg.conversation</code> goes on
-    untouched, apart from the reply protocol.</p>
+    <code>{ id, thread, caller, turn, isNew, source }</code>, <code>source</code> being the Conversation's
+    id.</p>
 </script>
 
 <script type="text/javascript">

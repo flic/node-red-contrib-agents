@@ -6,9 +6,9 @@
 </script>
 
 <script type="text/html" data-help-name="ftb-agent-dispatcher-out">
-    <p>Hands a specialist's answer, or its status line, back to the <strong>Dispatcher</strong> that owns
-    the question (<em>Owns the question</em>). Wire an agent's answer output here, and its status lines
-    — one Dispatcher Out where the status lines meet is enough for every agent.</p>
+    <p>Hands an agent's answer, or its progress, back to the <strong>Dispatcher</strong> that asked it — a
+    router or an orchestrator alike. Wire the answer output of every agent behind a dispatcher here, and its
+    progress output — one Dispatcher Out where the progress outputs meet is enough for every agent.</p>
     <p>The dispatcher is found by <code>msg._dispatchId</code> alone, so the node has nothing to
     configure and serves every dispatcher. A message without it, or for a question already answered
     or given up, is passed over quietly and counted in the status: the node can sit beside a

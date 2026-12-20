@@ -6,8 +6,12 @@
 //
 // The message goes on without the history: msg.conversation keeps { id, thread, caller, turn, isNew }.
 //
-// An answer for a dispatcher (msg._dispatchId, 0.21.0) is passed over: the dispatcher owns the turn
-// and writes it with its own answer, so a specialist's own Conversation Out stays quiet then.
+// It acts on its own turns only, as the other Out nodes act on their own reply address, and passes the
+// rest over, counted in the status (0.24.0):
+// - an answer for a dispatcher (msg._dispatchId, 0.21.0): the dispatcher writes the turn with its own
+//   answer, so a specialist's own Conversation Out stays quiet then;
+// - a turn of another Conversation (msg.conversation.source), or a message with no turn at all: so the
+//   answer output of a dispatcher can be wired to the Conversation Out of every channel, without a switch.
 
 const { parseReply } = require('../lib/conversation-text');
 
@@ -17,15 +21,24 @@ module.exports = function (RED) {
         const node = this;
         const conv = RED.nodes.getNode(config.conversation);
         if (!conv) node.status({ fill: 'red', shape: 'ring', text: 'no conversation' });
-        let passed = 0;
+        const passed = { dispatcher: 0, other: 0 };
+        const passOver = kind => {
+            passed[kind] += 1;
+            node.status({ fill: 'grey', shape: 'ring', text: [passed.dispatcher ? passed.dispatcher + ' for a dispatcher' : '',
+                passed.other ? passed.other + ' not of this conversation' : ''].filter(Boolean).join(', ') + ', passed over' });
+        };
 
         node.on('input', async function (msg, send, done) {
             if (typeof msg._dispatchId === 'string') {
-                passed += 1;
-                node.status({ fill: 'grey', shape: 'ring', text: passed + ' for a dispatcher, passed over' });
+                passOver('dispatcher');
                 return done();
             }
             if (!conv) return done(new Error('No Conversation configured'));
+            const own = msg.conversation && typeof msg.conversation === 'object' ? msg.conversation : null;
+            if (!own || (own.source !== undefined && own.source !== conv.id)) {
+                passOver('other');
+                return done();
+            }
             let result = { written: false, closed: false };
             try {
                 result = await conv.engine.complete(msg);
@@ -33,7 +46,7 @@ module.exports = function (RED) {
                 node.warn('The turn could not be written: ' + e.message);
             }
             const c = msg.conversation;
-            if (c && typeof c === 'object') msg.conversation = { id: c.id, thread: c.thread, caller: c.caller, turn: c.turn, isNew: c.isNew };
+            if (c && typeof c === 'object') msg.conversation = { id: c.id, thread: c.thread, caller: c.caller, turn: c.turn, isNew: c.isNew, source: c.source };
             if (conv.protocol) {
                 const { react, text } = parseReply(msg.payload);
                 msg.payload = text;

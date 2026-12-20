@@ -57,11 +57,12 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   system prompt — written in the node, or read from a flow or global variable that another flow
   keeps up to date.
 - **Dispatcher** (`ftb-agent-dispatcher`): a switch whose choice a model makes — one output per
-  route, wired to the agent that handles it, and output 1 for *other*, the switch node's
-  *otherwise* (below). It routes and never answers. With *Owns the question* (0.21.0) it keeps the
-  question until it is answered, in one or more rounds (below).
-- **Dispatcher Out** (`ftb-agent-dispatcher-out`, 0.21.0): hands a specialist's answer, or its status
-  line, back to the dispatcher that owns the question. Nothing to configure.
+  route, wired to the agent that handles it, and one for the *generalist*, the switch node's *otherwise*. It
+  never writes an answer, and keeps the question until an agent has answered it. Two modes (0.23.0):
+  **Router** hands the question to one agent, **Orchestrator** asks one or several, in rounds, and has
+  the generalist sum up several answers. Outputs as an agent's: answer and progress first (below).
+- **Dispatcher Out** (`ftb-agent-dispatcher-out`, 0.21.0): hands an agent's answer, or its progress,
+  back to the dispatcher that asked it. Nothing to configure.
 - **Conversation** (`ftb-agent-conversation`, config): one conversation layer per source — MCP
   callers, a chat channel — with its memory, sessions, batching and reply protocol (below).
 - **Conversation In** (`ftb-agent-conversation-in`): a message becomes a turn, with the session's
@@ -368,8 +369,10 @@ source ─▶ [Conversation In] ─▶ [Dispatcher] ─▶ [agents] ─▶ [Conv
   context under `ftb-agents:conversation:<caller>:<session>` in the chosen store — the key shared
   memory used before 0.9.0, so those conversations go on. The turn leaves Conversation In with the
   history in `msg.conversation`; dispatchers and agents read it, and Conversation Out writes the
-  turn once, whoever answered: an agent, a specialist after a handoff, the agent that sums up after
-  a Join. Also kept: the tools tool search loaded, per agent, and a call waiting for approval.
+  turn once, whoever answered: an agent, or a dispatcher's answer output. Each turn carries its
+  Conversation (`msg.conversation.source`, 0.24.0), and a Conversation Out passes over turns of another
+  one and messages with no turn — so a dispatcher's answer output can be wired to the Conversation Out
+  of every channel without a switch. Also kept: the tools tool search loaded, per agent, and a call waiting for approval.
   **Turns kept** limits the window, **Forget after** removes sessions nobody has used, and history
   broken by a crash in the middle of a turn is repaired. Use a persistent store
   (`localfilesystem`). Memory can be off, for an agent outside Node-RED with a memory of its own.
@@ -425,105 +428,86 @@ The MCP Client suggests *confirm* for the tools that may change or remove someth
 that say they only read (`readOnlyHint`) or only add (`destructiveHint: false`, 0.20.0) — the first time, for a node saved before 0.7.0, and for tools the server adds later. Nothing changes
 until the node is saved, and harmless writes can be left without it.
 
-### Dispatcher: handoff and tasks
+### Dispatcher: router and orchestrator
 
-A Dispatcher routes the message on, the Node-RED way: every route is an output, wired to an
-LLM-Agent, and the agent's answer goes on in the flow — to MCP Out, for example. It only routes:
-what answers is always an agent, with tools, skills, progress and confirmation. A name and a
-description per route; the model chooses by the description, and a route without one is not
-offered (in a LibreChat lab, a target known only by name was routed wrongly).
-
-```
-                       ┌─ 1 other ────▶ [General] ──────────────────────▶ MCP Out
-MCP In ─▶ [Dispatcher] ┼─ 2 Docker ───▶ [Docker]   ─┬──────────────────▶ MCP Out
-                       └─ 3 Node-RED ─▶ [Node-RED] ─┤   handoff
-                                                     └─▶ [join] ─▶ [sum up] ─▶ MCP Out
-```
-
-- **Handoff** (*one specialist*): the same message leaves on one route's output, the question
-  untouched. The specialist answers it. Fastest and cheapest — about 7 s and 0.01 USD in the lab.
-- **Tasks** (*several specialists*): one copy per specialist, each with its own task and with
-  `msg.parts` as a split node sets them (at most 10). A **Join** in automatic mode collects the
-  answers into `{ route: answer }`, and an LLM-Agent after it gets the question and each answer
-  under its route's name, and sums them up. For questions that span several areas (about 15 s).
-  A delegated task runs without history and writes no memory.
-- **The model chooses** (default): a handoff for one area, tasks for several. A single task
-  becomes a handoff, so that the specialist gets the question and the conversation and the answer
-  skips the Join and the summing up (`msg.dispatch.agent.fromTask`). In *several specialists* a
-  single task stays a task, because that flow may have no path for a handoff answer.
-- **Other**: when no specialist is needed, the model chooses *other* and the same message leaves
-  on output 1, untouched, for a general agent. *other* stands first in the route list, with a fixed
-  name; its description says what that agent handles. Since 0.12.0 it is a route for tasks too:
-  beside the specialists' tasks the model can give *other* a task for a part none of them covers
-  (news for a general agent with web search). That task leaves on output 1 with `msg.parts`, so the
-  general agent's answer must reach the Join as well. *other* is offered last, as the default, and a
-  task for *other* alone in *the model chooses* is the question as asked.
-  The model must call a tool (`tool_choice: required`), so the routing call writes no answer and
-  stays short: 1.0–1.6 s for a handoff on haven. A question for other costs that second on top of
-  the general agent's answer (3.8–5.6 s in all, against 2.8–5.4 s when 0.7 answered itself).
-- **When routing fails** (a timeout, a model error, a choice that names no route) the question goes
-  to other with a warning and `msg.dispatch.agent.fallback`, unless *On error* raises it to Catch:
-  the general agent answering beats an error. A message already in `chain` is always an error.
-- `msg.dispatch` carries `{ from, route, mode, question?, chain, session, agent }`, `session` being
-  the conversation's id. A message that comes
-  back to a dispatcher or agent already in `chain` is refused.
-- **Memory:** put Conversation In before the dispatcher and Conversation Out after every agent
-  that answers. The dispatcher reads the history to route a follow-up afresh, and writes nothing.
-- Agents behind a Join should answer errors on output 1 (the default): one that raises to Catch
-  instead leaves the Join waiting.
-
-### Owning the question (0.21.0)
-
-Routing once fails when the question was routed wrongly, or turns out to need more than one
-specialist can do. With **Owns the question** the dispatcher keeps it until it is answered — the
-orchestrator-workers pattern — and the specialists keep their own narrow tools and permissions.
+A Dispatcher chooses which agent answers. Every route is an output, wired to an LLM-Agent; what answers
+is always an agent, with tools, skills, progress and confirmation — the dispatcher never writes an
+answer itself. A name and a description per route; the model chooses by the description, and a route
+without one is not offered (in a LibreChat lab, a target known only by name was routed wrongly).
 
 ```
-MCP In ─▶ Conversation In ─▶ [Dispatcher] ─┬─ Docker ───▶ [Docker]   ─▶ Dispatcher Out
-                                 ▲         ├─ Node-RED ─▶ [Node-RED] ─▶ Dispatcher Out
-                                 │         └─ other ────▶ [General]  ─▶ Dispatcher Out
-                                 └──────────── found by msg._dispatchId ◀────────┘
-                                   answer ─▶ Conversation Out ─▶ MCP Out
+MCP In ─▶ Conversation In ─▶ [Dispatcher] ─┬─ 1 answer ───▶ Conversation Out ─▶ MCP Out
+                                 ▲         ├─ 2 progress ─▶ MCP Out / Spectrum Out
+                                 │         ├─ 3 generalist ▶ [General] ─▶ Dispatcher Out
+                                 │         ├─ 4 Docker ───▶ [Docker]   ─▶ Dispatcher Out
+                                 │         └─ 5 Node-RED ─▶ [Node-RED] ─▶ Dispatcher Out
+                                 └──────────────── found by msg._dispatchId ◀──────┘
 ```
 
 - **The dispatcher keeps where to answer.** It keeps the message it got — `_mcpCallId`,
-  `msg.spectrum`, the conversation's turn and anything else on it — and sends each specialist a new
-  message with only what it needs: the question or a task in `payload`, who asks (`jwtClaims`,
-  `msg.caller`), `msg.dispatch` with mode `owned` and a `kind` (`question`, `task`, `summary` or
-  `approval`), and `_dispatchId`. A question gets the conversation's history (read only, no turn to
-  write) and the channel's instruction (`msg.context`); a task gets neither, since its answer comes
-  back to the dispatcher. What is not on that list never reaches a specialist, so a new channel cannot
-  be answered past the dispatcher.
-- **Dispatcher Out** hands the answers and status lines back, by `_dispatchId` alone, like MCP Out
-  finds a call. The other Out nodes pass such messages over quietly: Conversation Out (anything with
+  `msg.spectrum`, the conversation's turn and anything else on it — and sends the agent a new message
+  with only what it needs: the question or a task in `payload`, who asks (`jwtClaims`, `msg.caller`),
+  `msg.dispatch` with the mode and a `kind` (`question`, `task`, `summary` or `approval`), and
+  `_dispatchId`. A question gets the conversation's history (read only, no turn to write) and the
+  channel's instruction (`msg.context`); a task gets neither. What is not on that list never reaches an
+  agent, so a new channel cannot be answered past the dispatcher.
+- **Dispatcher Out** hands the answers and progress back, by `_dispatchId` alone, like MCP Out finds a
+  call. The other Out nodes pass such messages over quietly: Conversation Out (anything with
   `_dispatchId`), MCP Out (no `_mcpCallId`, mcp-server 4.0.2) and Spectrum Out (a status line without
-  a thread, spectrum 0.4.1). A specialist's own direct path — MCP In, its own Conversation In and Out,
-  MCP Out — stays where it is, and the agent stands on its own.
-- **One answer goes on as it is**, without a model call, when it was not handed back: a handoff costs
-  what it costs without owning.
-- **report_back.** From such a dispatcher, and only then, the agent gets the tool `report_back` and a
+  a thread, spectrum 0.4.1). An agent's own direct path — MCP In, its own Conversation In and Out, MCP
+  Out — stays where it is, and the agent stands on its own.
+- **Outputs**, the same in both modes and as on an LLM-Agent: 1 answer (the message as it came in), 2
+  progress, 3 the generalist, and the routes from 4. Changing the mode moves no wire.
+
+**Router.** The model hands the question to one route with a `transfer_to_` tool, and the answer
+leaves as it is: one model call, 1.0–1.6 s for the routing on haven.
+
+**Orchestrator** — the orchestrator-workers pattern: routing once fails when a question was routed
+wrongly, or needs more than one specialist can do, and the specialists keep their own narrow tools and
+permissions.
+- **Round 1**: a handoff, or a task each for several routes with `delegate` (at most 10). A single
+  task becomes a handoff. Beside the specialists' tasks the *generalist* can get one for a part none of them
+  covers (news for a general agent with web search).
+- **One answer goes on as it is**, without a model call, when it was not handed back: a question for
+  one specialist costs what it costs with a router.
+- **report_back.** From an orchestrator, and only then, the agent gets the tool `report_back` and a
   few lines in its prompt. A specialist that cannot do all of it calls the tool with what it found and
   what is missing; that ends its turn (no extra model call), and its answer carries
   `msg.dispatchReport = { done, missing }`.
-- **Rounds.** When a specialist handed the question back, or several answered, the dispatcher's model
-  chooses again: `delegate` the missing part to a specialist (a task that stands on its own, never the
-  same task twice), or `sum_up`. The answers are summed up by the route under **Sums up** (other by
-  default): it gets the question and the answers as a `summary` task and writes the answer to the
-  person, with the persona that agent has — the dispatcher never writes one itself. The summing up
-  can hand back too. **Rounds** (3) limits the model's rounds; at the limit the answers are summed up.
+- **Rounds.** When a specialist handed the question back, the model chooses again: `delegate` the
+  missing part (a task that stands on its own, never the same task twice), or `sum_up`. Several answers
+  that nobody handed back are summed up at once. **Rounds** (3) limits the model's rounds; at the limit
+  the answers are summed up.
+- **Summing up** is a `summary` task for the route under **Sums up** — the *generalist* by default, so it
+  answers what no specialist covers *and* sums up. It gets the question and the answers and writes the
+  answer to the person, with the persona that agent has. The summing up can hand back too.
+
+In both modes:
+- **The generalist** (called *other* before 0.24.0) stands first in the route list, with a fixed name;
+  its description says what that agent handles. The model must call a tool (`tool_choice: required`), so the routing call writes no answer.
+- **When routing fails** (a timeout, a model error, a choice that names no route) the question goes
+  to the generalist with a warning, unless *On error* raises it to Catch. A message already in `chain` is
+  always an error.
 - **Time budget** (240 s): after it, what has come in is the answer — one answer as it is, several
-  under their routes' names, with who did not answer. A specialist's answer that comes later is
-  passed over.
-- **Status lines** reach the person through the dispatcher: wire the agents' status outputs to a
-  Dispatcher Out (one where they meet is enough). They leave on the dispatcher's last output with the
-  reply addresses back and the specialist's name first, after the dispatcher's own ("Asking Docker",
-  "Summing up"). A line that comes after the answer is passed over.
-- **Approval.** A specialist's call that needs approval: its request is the answer for now, and the
-  call waits in the dispatcher's conversation (`msg.conversation.pending`). The approving message goes
-  straight to that specialist, without a model call; the dispatcher's model never approves.
-- **Outputs.** The answer leaves on the output after the routes', status lines on the last one; both
-  are added when the box is ticked, so the routes' wires stay where they are.
+  under their routes' names, with who did not answer. Keep it below the caller's own limit (MCP In's
+  timeout). A later answer is passed over.
+- **Progress** reaches the person through the dispatcher: wire the agents' progress outputs to a
+  Dispatcher Out (one where they meet is enough). The status lines leave on the dispatcher's progress
+  output with the reply addresses back and the agent's name first, after the dispatcher's own ("Frågar
+  Docker", "Sammanfattar"; in English "Asking", "Summing up"). A line after the answer is passed over.
+- **Approval.** An agent's call that needs approval: its request is the answer for now, and the call
+  waits in the dispatcher's conversation (`msg.conversation.pending`). The approving message goes
+  straight to that agent, without a model call; the dispatcher's model never approves.
+- `msg.dispatch` on the answer carries `{ from, route, mode, chain, session, agent }`: the route that
+  answered, the dispatchers passed, the conversation's id, and the dispatcher's figures (rounds, the
+  routes asked, time, usage).
+- **Memory:** put Conversation In before the dispatcher and Conversation Out after its answer output.
+  The dispatcher reads the history to route a follow-up afresh, and writes nothing.
 - **Lost on restart:** questions in flight are held in memory, as MCP calls are.
+- **Before 0.23.0** the dispatcher could also send the message itself on to the agent, and tasks with
+  `msg.parts` to a Join and a summing agent; both are gone. A node saved with *Owns the question* is an
+  orchestrator, any other a router — and its wires need the answer and progress outputs first (open
+  it in the editor and save, or move them by hand).
 
 ## Not included (yet)
 

@@ -12,22 +12,20 @@
 // the turn, whoever answered. Without msg.conversation the agent runs without history — a scheduled
 // flow can call it directly.
 //
-// Behind a dispatcher (nodes/agent-dispatcher.js) the message carries msg.dispatch: a handoff is
-// answered as any question; a delegated task (msg.parts set) is run without history; and after a
-// Join, a payload of { route: answer } with msg.dispatch.question is summed up. (Another agent
-// reached through MCP In on a local MCP server is still a tool like any other.)
-// From a dispatcher that owns the question (0.21.0, msg.dispatch.mode 'owned', msg._dispatchId) the
-// agent answers as any question, with the history it is given but without writing it, and gets
-// report_back (lib/report-back.js) to hand the question back; msg.dispatchReport is then set. The
-// answer goes to Dispatcher Out; the other Out nodes pass such a message over.
+// Behind a dispatcher (nodes/agent-dispatcher.js) the message carries msg.dispatch and _dispatchId: the
+// agent answers as any question, with the history it is given (none for a task) but without writing it,
+// and its answer goes to Dispatcher Out; the other Out nodes pass such a message over. From an
+// orchestrator (msg.dispatch.mode 'orchestrator') it also gets report_back (lib/report-back.js) to hand
+// the question back; msg.dispatchReport is then set. (Another agent reached through MCP In on a local MCP
+// server is still a tool like any other.)
 //
 // Confirmation (lib/confirm.js): a call to a tool its MCP Client marks "confirm" waits for a person.
 // With the approval output (4) wired the request goes out there, and the run waits a while for
 // msg.approval = { id, approved } on the input; otherwise, or when nobody answered in time, the
 // agent answers with the waiting call written out by this node and puts it in msg.conversation.pending,
 // which Conversation Out keeps, and the caller's next message approves it ("yes") or cancels it
-// (anything else). A delegated task, or an agent with neither a conversation with memory nor the
-// output wired, refuses such calls: nobody could approve them.
+// (anything else). An agent with neither a conversation with memory nor the output wired refuses such
+// calls: nobody could approve them.
 
 const crypto = require('node:crypto');
 const { AsyncLocalStorage } = require('node:async_hooks');
@@ -39,7 +37,6 @@ const { collectSkills, skillsPrompt, skillSource } = require('../lib/skills');
 const { collectKnowledge, knowledgePrompt } = require('../lib/knowledge');
 const { fromServers } = require('../lib/server-instructions');
 const { buildSystemPrompt } = require('../lib/template');
-const { joinedInput } = require('../lib/dispatch');
 const { approvePattern, renderRequest, notMadeNote, isApprovalAnswer } = require('../lib/confirm');
 const { ownedPrompt, reportBackSource } = require('../lib/report-back');
 const logins = require('../lib/logins');
@@ -82,14 +79,11 @@ function progressLine(p, lang) {
 }
 
 // What a dispatcher's message asks of this agent.
+// router or orchestrator, from a dispatcher waiting for the answer at Dispatcher Out; null otherwise.
 function dispatchRole(msg) {
     const d = msg.dispatch;
-    if (!d || typeof d !== 'object') return null;
-    if (d.mode === 'owned' && typeof msg._dispatchId === 'string') return 'owned';
-    if (d.mode === 'delegate' && msg.parts) return 'task';
-    if (d.mode === 'delegate' && typeof d.question === 'string' && msg.payload
-        && typeof msg.payload === 'object' && !Array.isArray(msg.payload)) return 'summary';
-    return d.mode === 'handoff' ? 'handoff' : null;
+    if (!d || typeof d !== 'object' || typeof msg._dispatchId !== 'string') return null;
+    return d.mode === 'router' || d.mode === 'orchestrator' ? d.mode : null;
 }
 
 module.exports = function (RED) {
@@ -179,7 +173,7 @@ module.exports = function (RED) {
             c.shown = new Set();
             const { sources, skills, blocks, warnings: wiredWarnings } = await wired(c.signal);
             const all = sources.concat(skills.length ? [skillSource(skills)] : [],
-                c.role === 'owned' ? [reportBackSource()] : []);
+                c.role === 'orchestrator' ? [reportBackSource()] : []);
             const toolset = await buildToolset(all, c.signal, { reserved: [SEARCH_TOOL], ctx: c.toolCtx });
             toolset.warnings.unshift(...wiredWarnings);
             for (const w of toolset.warnings) node.warn(w);
@@ -202,12 +196,12 @@ module.exports = function (RED) {
                 prefixTime: config.prefixTime !== false
             }) + knowledgePrompt(blocks)
                 + (context && !/\{\{\s*context\s*\}\}/.test(instructions) ? '\n\n' + context : '')
-                + skillsPrompt(skills) + (c.role === 'owned' ? ownedPrompt(c.msg.dispatch.from) : '')
+                + skillsPrompt(skills) + (c.role === 'orchestrator' ? ownedPrompt(c.msg.dispatch.from) : '')
                 + (searchActive ? toolSearchPrompt(toolset, toolSearchNames) : '')
                 + (toolset.unavailable.length ? '\n\n' + toolset.unavailable.join('\n') : '');
 
             const flow = approvalWired();
-            const confirm = c.role === 'task' || (!c.canPause && !flow) ? 'refuse' : 'pause';
+            const confirm = !c.canPause && !flow ? 'refuse' : 'pause';
             const total = { modelCalls: 0, toolCalls: [], usage: {} };
             const add = r => {
                 total.modelCalls += r.modelCalls || 0;
@@ -336,17 +330,17 @@ module.exports = function (RED) {
             running.add(ctrl);
             idle();
 
-            // The conversation the turn belongs to, from Conversation In; a delegated task has none.
-            const conv = msg.conversation && typeof msg.conversation === 'object' && role !== 'task' ? msg.conversation : null;
+            // The conversation the turn belongs to, from Conversation In (or the dispatcher's copy).
+            const conv = msg.conversation && typeof msg.conversation === 'object' ? msg.conversation : null;
             const conversationId = conv ? conv.id : undefined;
             // Who asks (lib/identity.js), for the model endpoint's user, {{user}} and tools that answer
-            // per person; a delegated task still asks for its caller.
+            // per person.
             const asked = msg.conversation && typeof msg.conversation === 'object' ? msg.conversation : {};
             const toolCtx = { claims, correlationId, caller: whoAsks(asked.caller, claims) };
             // Logins the tools found missing (lib/logins.js), one line each at the end of the answer.
-            // A delegated task leaves them for the agent that sums up.
+            // An orchestrator's task leaves them for the agent that sums up (the same correlation id).
             const withLogins = (text, out) => {
-                if (role === 'task') return text;
+                if (role === 'orchestrator' && msg.dispatch.kind === 'task') return text;
                 const items = logins.take(correlationId);
                 if (!items.length) return text;
                 out.logins = logins.summary(items);
@@ -354,8 +348,7 @@ module.exports = function (RED) {
             };
             try {
                 if (!model) throw new Error('No model configured');
-                // A summary's turn is the question that was asked, not the specialists' answers.
-                const input = lateApproval ? lateApproval.pending.input : role === 'summary' ? joinedInput(msg.dispatch.question, msg.payload)
+                const input = lateApproval ? lateApproval.pending.input
                     : inputText(RED.util.evaluateNodeProperty(config.input || 'payload', config.inputType || 'msg', node, msg));
                 if (!input.trim()) throw new Error('The input is empty');
                 let history = conv && Array.isArray(conv.history) ? conv.history : [];
@@ -375,7 +368,7 @@ module.exports = function (RED) {
                     }
                     resume = { paused: waiting.paused, approved: lateApproval.approved };
                     if (conv) { conv.pending = null; conv.input = waiting.input; }
-                } else if (conv && role !== 'summary' && conv.pending && conv.pending.agentId === node.id) {
+                } else if (conv && conv.pending && conv.pending.agentId === node.id) {
                     const waiting = conv.pending;
                     conv.pending = null;
                     late.delete(waiting.id);

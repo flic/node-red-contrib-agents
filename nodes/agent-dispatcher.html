@@ -8,26 +8,42 @@
         <input type="text" id="node-input-model">
     </div>
     <div class="form-row">
-        <label for="node-input-mode"><i class="fa fa-random"></i> Send to</label>
+        <label for="node-input-mode"><i class="fa fa-random"></i> Mode</label>
         <select id="node-input-mode" style="width:70%">
-            <option value="auto">the model chooses: one specialist, or several</option>
-            <option value="one">one specialist (handoff)</option>
-            <option value="many">several specialists (tasks, then Join)</option>
+            <option value="router">Router: hands the question to one agent</option>
+            <option value="orchestrator">Orchestrator: one agent or several, in rounds</option>
         </select>
     </div>
+    <div class="form-row">
+        <label for="node-input-budget"><i class="fa fa-hourglass-half"></i> Time budget (s)</label>
+        <input type="text" id="node-input-budget" style="width:60px">
+    </div>
+    <div class="ftb-orchestrator-rows">
+        <div class="form-row">
+            <label for="node-input-rounds"><i class="fa fa-repeat"></i> Rounds</label>
+            <input type="text" id="node-input-rounds" style="width:60px">
+        </div>
+        <div class="form-row">
+            <label for="node-input-sumUp"><i class="fa fa-compress"></i> Sums up</label>
+            <select id="node-input-sumUp" style="width:70%"></select>
+        </div>
+    </div>
+
     <div class="form-row" style="margin-bottom:4px;">
         <label><i class="fa fa-list"></i> Routes</label>
-        <span style="font-size:12px; color:#888;">one output each; output 1 is other, for everything else</span>
+        <span style="font-size:12px; color:#888;">outputs 1 and 2 are the answer and progress; the generalist is output 3, then one per route</span>
     </div>
     <div class="form-row ftb-route-other" style="margin-bottom:4px; border:1px solid var(--red-ui-form-input-border-color, #ccc);
         border-radius:4px; padding:8px 8px 8px 28px;">
         <div style="display:flex; gap:6px; align-items:center;">
             <a href="#" class="ftb-route-other-arrow" style="width:14px; color:inherit;"><i class="fa fa-angle-right"></i></a>
-            <span style="min-width:18px; color:#888;">1</span>
-            <input type="text" value="other" disabled title="The built-in route: every question no specialist is chosen for"
+            <span style="min-width:18px; color:#888;">3</span>
+            <input type="text" value="generalist" disabled title="The built-in route: every question no specialist is chosen for"
                 style="flex:1; cursor:default;">
             <i class="fa fa-lock" style="color:#888; width:14px;" title="Built in: it cannot be renamed, moved or removed"></i>
         </div>
+        <div class="ftb-other-sums" style="margin-top:4px; padding-left:46px; font-size:12px; color:#888;">
+            Also sums up: when several specialists answer, the generalist writes the answer from theirs.</div>
         <div class="ftb-route-other-details" style="margin-top:8px; padding-left:46px; display:none;">
             <textarea id="node-input-other" rows="8" style="width:100%; font-size:12px; resize:vertical;"
                 placeholder="General questions, explanations, arithmetic, writing help, and anything none of the specialists covers."></textarea>
@@ -37,24 +53,6 @@
         <ol id="node-input-route-container"></ol>
     </div>
     <input type="hidden" id="node-input-outputs">
-
-    <div class="form-row">
-        <label for="node-input-owns" style="width:auto;"><i class="fa fa-handshake-o"></i>
-            <input type="checkbox" id="node-input-owns" style="display:inline-block; width:auto; vertical-align:top; margin:0 6px;">
-            Owns the question: the answers come back through Dispatcher Out</label>
-    </div>
-    <div class="ftb-owns-rows" style="padding-left:24px;">
-        <div class="form-row">
-            <label for="node-input-rounds"><i class="fa fa-repeat"></i> Rounds</label>
-            <input type="text" id="node-input-rounds" style="width:60px">
-            <span style="margin-left:12px;"><i class="fa fa-hourglass-half"></i> Time budget (s)</span>
-            <input type="text" id="node-input-budget" style="width:60px">
-        </div>
-        <div class="form-row">
-            <label for="node-input-sumUp"><i class="fa fa-compress"></i> Sums up</label>
-            <select id="node-input-sumUp" style="width:70%"></select>
-        </div>
-    </div>
 
     <div class="form-row" style="margin-bottom:4px;">
         <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
@@ -77,73 +75,75 @@
     <div class="form-row">
         <label for="node-input-onError"><i class="fa fa-exclamation-triangle"></i> On error</label>
         <select id="node-input-onError" style="width:70%">
-            <option value="output">send the question to other, with a warning</option>
+            <option value="output">send the question to the generalist, with a warning</option>
             <option value="catch">raise to a Catch node</option>
         </select>
     </div>
 </script>
 
 <script type="text/html" data-help-name="ftb-agent-dispatcher">
-    <p>A switch whose choice a model makes. It only routes, and never answers: every route has an
-    output of its own, wired to the LLM-Agent that handles it, and output 1 is <strong>other</strong> —
-    the switch node's <em>otherwise</em> — wired to a general agent that answers the rest. The message
-    goes on to that agent with what it needs, and the agent's answer goes on in the flow — to MCP Out,
-    for example.</p>
+    <p>A switch whose choice a model makes. It never writes an answer itself: every route has an output of
+    its own, wired to the LLM-Agent that handles it, and the <strong>generalist</strong> — the switch node's
+    <em>otherwise</em> — is wired to a general agent that answers everything else.</p>
+    <p>The dispatcher keeps the question until it is answered. It keeps the message it got — and with it
+    where to answer: <code>_mcpCallId</code>, <code>msg.spectrum</code>, the conversation's turn — and sends
+    the agent a new message with only what it needs: the question or a task, who asks
+    (<code>jwtClaims</code>, the caller), <code>msg.dispatch</code> and <code>_dispatchId</code>. The
+    agent's answer comes back through a <strong>Dispatcher Out</strong>, and leaves on the dispatcher's
+    answer output.</p>
 
-    <h3>Send to</h3>
+    <h3>Mode</h3>
     <dl class="message-properties">
-        <dt>one specialist (handoff)</dt>
-        <dd>The same message leaves on one route's output, with the question untouched in
-        <code>payload</code>. The specialist answers it; wire its answer output to where answers go.
-        Fastest and cheapest: in the LibreChat lab a handoff took about 7 s and 0.01 USD.</dd>
-        <dt>several specialists (tasks, then Join)</dt>
-        <dd>One copy per specialist, each with a task of its own in <code>payload</code> and
-        <code>msg.parts</code> as a split node sets them. Wire the specialists' answers to a
-        <strong>Join</strong> in automatic mode: it builds <code>{ "Docker": answer, … }</code>. Wire the
-        Join to an LLM-Agent that sums the answers up — it gets the question and each answer under its
-        route's name. For questions that span several areas (about 15 s in the lab). At most 10 tasks.</dd>
-        <dt>the model chooses</dt>
-        <dd>Both: a handoff for a question one specialist can answer, tasks for one that needs several.
-        A single task becomes a handoff: the specialist gets the question and the conversation, and the
-        answer skips the Join and the summing up (<code>msg.dispatch.agent.fromTask</code>).</dd>
+        <dt>Router</dt>
+        <dd>The model hands the question to one route — the generalist, or a specialist — and its answer leaves as
+        it is. One model call.</dd>
+        <dt>Orchestrator</dt>
+        <dd>The model asks one route or several, each with a task of its own (at most 10).
+        <ul>
+            <li>One answer that was not handed back leaves <strong>as it is</strong>, without another model
+            call: a question for one specialist costs what it costs with a router.</li>
+            <li>Several answers are summed up by the <strong>generalist</strong>, or the route chosen under
+            <strong>Sums up</strong>: it gets the question and each answer as a task, and writes the answer to
+            the person with the persona its agent has.</li>
+            <li>A specialist that cannot do all of it calls <code>report_back</code> (it gets the tool only
+            from an orchestrator) with what it found and what is missing. The model then gives the missing
+            part to another route, or has the answers summed up.</li>
+            <li><strong>Rounds</strong> (3) limits how often the model chooses again; at the limit the answers
+            are summed up.</li>
+        </ul></dd>
     </dl>
-    <p>When no specialist is needed, the model chooses <strong>other</strong>: the same message leaves on
-    output 1, untouched. It is the first route in the list, fixed: its description says what that output
-    handles, and the model chooses by it. The model must choose (tool choice <code>required</code>), so it writes no answer of its own.</p>
-    <p>Other is also a route for tasks: beside the specialists' tasks the model can give other a task for a
-    part none of them covers — news for a general agent with web search, say. That task leaves on output 1
-    with <code>msg.parts</code> like the others, so the general agent's answer must reach the Join too; a
-    message without parts passes a Join's switch untouched. Other is offered last, as the default, and a
-    task for other alone in <em>the model chooses</em> is the question as asked.</p>
-    <p>When routing fails — a timeout, a model error, a choice that names no route — the question goes to
-    other with a warning (<code>msg.dispatch.agent.fallback</code>), unless <strong>On error</strong>
-    raises it to a Catch node. A message that has already passed the dispatcher is always an error.</p>
+    <p>In both, the <strong>Time budget</strong> (240 s) ends a question: what has come in is the answer,
+    with who did not answer. Keep it below the caller's own limit — MCP In gives up after its timeout.</p>
 
-    <h3>Owns the question</h3>
-    <p>Ticked, the dispatcher keeps the question until it is answered. It keeps the message it got — and
-    with it where to answer: <code>_mcpCallId</code>, <code>msg.spectrum</code>, the conversation's turn —
-    and sends each specialist a new message with only what it needs: the question or a task, who asks
-    (<code>jwtClaims</code>, the caller), <code>msg.dispatch</code> with mode <code>owned</code>, and
-    <code>_dispatchId</code>. Wire the specialists' answer outputs, and their status lines, to a
-    <strong>Dispatcher Out</strong>: it hands them back to the dispatcher they belong to. The other Out
-    nodes pass such messages over, so a specialist's own Conversation Out and MCP Out stay where they are.</p>
-    <ul>
-        <li>One answer that was not handed back goes on <strong>as it is</strong>, without a model call:
-        a handoff costs what it costs without owning.</li>
-        <li>A specialist that cannot do all of it calls <code>report_back</code> (it gets the tool only
-        from such a dispatcher) with what it found and what is missing. The dispatcher's model then gives
-        the missing part to another specialist, or has the answers summed up.</li>
-        <li>Several answers are summed up by the route under <strong>Sums up</strong> (other by default):
-        it gets the question and each answer as a task, and writes the answer to the person — with the
-        persona the agent has. The dispatcher never writes one itself.</li>
-        <li><strong>Rounds</strong> (3) and <strong>Time budget</strong> (240 s) limit a question; after the
-        budget, what has come in is the answer, with who did not answer.</li>
-        <li>A specialist's call that needs approval: the request goes to the person as the answer, and the
-        approving message goes straight to that specialist.</li>
-    </ul>
-    <p>The answer leaves on the output after the routes', with the message as it came in — wire it to
-    Conversation Out and on to MCP Out or Spectrum Out. Status lines leave on the last output: the
-    specialists' lines with their name first, and the dispatcher's own ("Asking …", "Summing up").</p>
+    <h3>Outputs</h3>
+    <ol class="node-ports">
+        <li>answer — the message as it came in, with the answer in <code>payload</code>. Wire it to the
+        Conversation Out of every channel that asks — each takes only the turns of its own Conversation —
+        and each on to its MCP Out, Spectrum Out or link out.</li>
+        <li>progress — status lines for the person waiting: the agents' with their name first, and the
+        dispatcher's own ("Frågar …", "Sammanfattar"). Wire it where status lines go: Spectrum Out, MCP
+        Out.</li>
+        <li>the generalist, and from 4 one output per route — wire each to its agent, and the agents'
+        <strong>answer</strong> and <strong>progress</strong> outputs to a Dispatcher Out. The other Out
+        nodes pass such messages over, so an agent's own Conversation Out and MCP Out can stay where they
+        are.</li>
+    </ol>
+    <p>The same in both modes, so changing the mode moves no wire.</p>
+
+    <h3>The generalist</h3>
+    <p>The first route, fixed (called <em>other</em> before 0.24.0): it cannot be renamed, moved or removed,
+    only described. The model chooses it
+    when no specialist is needed, and an orchestrator can give it a task beside the specialists' for a part
+    none of them covers — news for a general agent with web search, say. The model must choose a route
+    (tool choice <code>required</code>), so it writes no answer of its own.</p>
+    <p>When routing fails — a timeout, a model error, a choice that names no route — the question goes to
+    the generalist with a warning, unless <strong>On error</strong> raises it to a Catch node. A message that has
+    already passed the dispatcher is always an error.</p>
+
+    <h3>Approval</h3>
+    <p>An agent's call that needs approval: the request goes to the person as the answer, and the call waits
+    in the dispatcher's conversation. The approving message ("ja", 👍) goes straight to that agent, without
+    asking the model; any other message cancels it.</p>
 
     <h3>Routes</h3>
     <p>A name and a description per route. The description is what the model chooses by — a route
@@ -154,32 +154,31 @@
     <h3>The message</h3>
     <dl class="message-properties">
         <dt>dispatch <span class="property-type">object</span></dt>
-        <dd><code>{ from, route, mode, question?, chain, session, agent }</code>: who routed, where, the
-        question a task belongs to, the dispatchers passed (a route back to one of them is refused),
-        and the dispatcher's own figures. <code>session</code> is the conversation's id.
-        <code>_mcpCallId</code>, <code>jwtClaims</code>, <code>msg.conversation</code> and the channel's
-        fields go along unchanged.</dd>
+        <dd>On the answer: <code>{ from, route, mode, chain, session, agent }</code> — who routed, which
+        route answered, the mode, the dispatchers passed (a route back to one of them is refused), the
+        conversation's id, and the dispatcher's own figures: rounds, the routes asked, time and usage. On an
+        agent's message also <code>kind</code> (<code>question</code>, <code>task</code>,
+        <code>summary</code> or <code>approval</code>) and the <code>question</code> asked.</dd>
     </dl>
 
     <h3>Memory</h3>
     <p>The dispatcher keeps none. Put <strong>Conversation In</strong> before it and
-    <strong>Conversation Out</strong> after the agents: the turn comes with the session's history in
-    <code>msg.conversation</code>, which the dispatcher reads to route a follow-up question afresh,
-    and Conversation Out writes the turn, whoever answered. A call waiting for approval in the
-    conversation goes straight to its agent when the message approves it, without asking the model;
-    any other message cancels it.</p>
+    <strong>Conversation Out</strong> after its answer output. The turn comes with the session's history in
+    <code>msg.conversation</code>, which the dispatcher reads to route a follow-up question afresh; a
+    question and a summary pass the history on to the agent, read only, and a task goes without it.</p>
 </script>
 
 <script type="text/javascript">
 (function () {
+    // router or orchestrator; a node saved before 0.23.0 is an orchestrator if it owned the question.
+    const modeOf = n => (n.mode === 'router' || n.mode === 'orchestrator' ? n.mode : n.owns === true ? 'orchestrator' : 'router');
     RED.nodes.registerType('ftb-agent-dispatcher', {
         category: 'AI agents',
         color: '#b3b3ff',
-        paletteLabel: 'Dispatcher',
         defaults: {
             name:        { value: '' },
             model:       { value: '', type: 'ftb-agent-model', required: true },
-            mode:        { value: 'auto' },
+            mode:        { value: 'router' },
             routes:      { value: [{ name: '', description: '' }] },
             other:       { value: '' },
             instructions:{ value: '' },
@@ -188,69 +187,68 @@
             inputType:   { value: 'msg' },
             timeout:     { value: '60', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             onError:     { value: 'output' },
-            owns:        { value: false },
             rounds:      { value: '3', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             budget:      { value: '240', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             sumUp:       { value: '' },
-            outputs:     { value: 2 }
+            owns:        { value: false },     // before 0.23.0: read only, to tell an old node's mode
+            outputs:     { value: 3 }
         },
         inputs: 1,
-        outputs: 2,
+        outputs: 3,
         outputLabels: function (i) {
-            if (i === 0) return 'other';
-            const n = (this.routes || []).length;
-            if (this.owns && i === n + 1) return 'answer';
-            if (this.owns && i === n + 2) return 'status lines';
-            const r = (this.routes || [])[i - 1];
-            return r ? (r.name || 'route ' + i) + (r.description ? '' : ' (no description: not offered)') : '';
+            // As on an LLM-Agent: answer and progress first; the generalist and the routes after them.
+            if (i === 0) return 'answer';
+            if (i === 1) return 'progress';
+            if (i === 2) return modeOf(this) === 'orchestrator' && !this.sumUp ? 'generalist: everything else, and sums up the answers' : 'generalist';
+            const r = (this.routes || [])[i - 3];
+            return r ? (r.name || 'route ' + (i - 2)) + (r.description ? '' : ' (no description: not offered)') : '';
         },
-        icon: 'font-awesome/fa-random',
-        label: function () { return this.name || 'Dispatcher'; },
+        // The icon says what the node does: one hand-over, or rounds over several agents. Without a name
+        // the label is the mode.
+        icon: function () { return modeOf(this) === 'orchestrator' ? 'font-awesome/fa-sitemap' : 'font-awesome/fa-random'; },
+        label: function () { return this.name || (modeOf(this) === 'orchestrator' ? 'Orchestrator' : 'Router'); },
+        paletteLabel: 'Dispatcher',
         oneditprepare: function () {
             const node = this;
-            // Output 0 is other and never moves; route i is output i + 1.
-            // The map tells the editor where each old output went, as the switch node does.
+            // Outputs 0 and 1 are the answer and progress, 2 is the generalist, and route i is output i + 3.
+            // The map tells the editor where each old output went, as the switch node does; a key that is not
+            // a number is a new output. A node saved before 0.21.0's owning had the generalist on output 0 and no
+            // answer or progress: they are added, and the rest moves up two.
+            const oldBase = node.mode === 'router' || node.mode === 'orchestrator' || node.owns === true ? 2 : 0;
+            if (node.mode !== modeOf(node)) $('#node-input-mode').val(modeOf(node));
             const outputMap = $('#node-input-outputs').val('{}');
             const remap = () => {
-                const map = { 0: 0 };
+                const map = { [oldBase]: 2 };
                 $('#node-input-route-container').editableList('items').each(function (i) {
                     const data = $(this).data('data');
-                    map[data.hasOwnProperty('i') ? data.i + 1 : data._i] = i + 1;
-                    $(this).find('.ftb-route-index').text(i + 2);
+                    map[data.hasOwnProperty('i') ? oldBase + data.i + 1 : data._i] = i + 3;
+                    $(this).find('.ftb-route-index').text(i + 4);
                 });
-                for (const k of Object.keys(removed)) map[k] = -1;
-                // Owning adds the answer and status outputs after the routes; they move with the count.
-                const oldN = (node.routes || []).length;
-                const newN = $('#node-input-route-container').editableList('items').length;
-                const owns = $('#node-input-owns').is(':checked');
-                if (node.owns === true) {
-                    map[oldN + 1] = owns ? newN + 1 : -1;
-                    map[oldN + 2] = owns ? newN + 2 : -1;
-                } else if (owns) {
-                    map._answer = newN + 1;
-                    map._status = newN + 2;
-                }
+                for (const k of Object.keys(removed)) map[oldBase + Number(k)] = -1;
+                if (oldBase) { map[0] = 0; map[1] = 1; } else { map._answer = 0; map._progress = 1; }
                 outputMap.val(JSON.stringify(map));
                 fillSumUp();
             };
+            const orchestrates = () => $('#node-input-mode').val() === 'orchestrator';
             const removed = {};
             let added = 0;
             const fillSumUp = () => {
                 const sel = $('#node-input-sumUp');
                 const current = sel.val() === null ? (node.sumUp || '') : sel.val();
-                sel.empty().append($('<option>', { value: '' }).text('other (output 1)'));
+                sel.empty().append($('<option>', { value: '' }).text('generalist'));
                 $('#node-input-route-container').editableList('items').each(function () {
                     const n = String($(this).find('.ftb-route-name').val() || '').trim();
-                    if (n && n !== 'other') sel.append($('<option>', { value: n }).text(n));
+                    if (n && n !== 'generalist') sel.append($('<option>', { value: n }).text(n));
                 });
                 sel.val(sel.find('option[value="' + current.replace(/"/g, '\\"') + '"]').length ? current : '');
+                $('.ftb-other-sums').toggle(orchestrates() && !sel.val());
             };
-            $('#node-input-owns').on('change', function () {
-                $('.ftb-owns-rows').toggle(this.checked);
-                remap();
+            $('#node-input-mode').on('change', function () {
+                $('.ftb-orchestrator-rows').toggle(orchestrates());
+                fillSumUp();
             });
-            $('.ftb-owns-rows').toggle(node.owns === true);
-            // Other is route 1 and fixed: shown first, its name not editable, only its description.
+            $('.ftb-orchestrator-rows').toggle(orchestrates());
+            // The generalist is the first route and fixed: shown first, its name not editable, only its description.
             $('.ftb-route-other-arrow').on('click', function (e) {
                 e.preventDefault();
                 const details = $('.ftb-route-other-details').toggle();
@@ -295,6 +293,7 @@
             });
             (node.routes || []).forEach((r, i) => $('#node-input-route-container').editableList('addItem', { r, i }));
             $('#node-input-route-container').on('change', '.ftb-route-name', fillSumUp);
+            $('#node-input-sumUp').on('change', fillSumUp);
             $('#node-input-sumUp').val(node.sumUp || '');
             fillSumUp();
 
