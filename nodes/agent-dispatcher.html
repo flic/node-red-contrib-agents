@@ -172,6 +172,9 @@
 (function () {
     // router or orchestrator; a node saved before 0.23.0 is an orchestrator if it owned the question.
     const modeOf = n => (n.mode === 'router' || n.mode === 'orchestrator' ? n.mode : n.owns === true ? 'orchestrator' : 'router');
+    // The rows above and below leave the list next to nothing in most windows, so this is the height it
+    // usually gets: an open route with its eight lines of description, and a few closed ones.
+    const ROUTES_HEIGHT = 360;
     RED.nodes.registerType('ftb-agent-dispatcher', {
         category: 'AI agents',
         color: '#b3b3ff',
@@ -254,7 +257,7 @@
                 const details = $('.ftb-route-other-details').toggle();
                 $(this).find('i').attr('class', details.is(':visible') ? 'fa fa-angle-down' : 'fa fa-angle-right');
             });
-            $('#node-input-route-container').css('min-height', '120px').editableList({
+            $('#node-input-route-container').css('min-height', ROUTES_HEIGHT + 'px').editableList({
                 addItem: function (row, i, data) {
                     if (!data.hasOwnProperty('i')) data._i = '_' + (added++);
                     const r = data.r || {};
@@ -275,7 +278,12 @@
                         details.toggle(show);
                         arrow.find('i').attr('class', show ? 'fa fa-angle-down' : 'fa fa-angle-right');
                     };
-                    arrow.on('click', e => { e.preventDefault(); open(!details.is(':visible')); });
+                    arrow.on('click', e => {
+                        e.preventDefault();
+                        open(!details.is(':visible'));
+                        // A row far down opens below the list's edge otherwise.
+                        if (details.is(':visible')) row[0].scrollIntoView({ block: 'nearest' });
+                    });
                     const check = () => missing.toggle(!String(desc.val() || '').trim());
                     desc.on('input', check);
                     check();
@@ -313,7 +321,7 @@
         oneditresize: function (size) {
             let height = size.height;
             $('#dialog-form>div:not(.node-input-route-container-row)').each(function () { height -= $(this).outerHeight(true); });
-            $('#node-input-route-container').editableList('height', Math.max(120, Math.min(height, 320)));
+            $('#node-input-route-container').editableList('height', Math.max(ROUTES_HEIGHT, Math.min(height, 600)));
         }
     });
 })();
