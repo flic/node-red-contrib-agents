@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert');
-const { createAccess, defaultAllow, defaultConfirm, statusText, normalize } = require('../lib/tool-access');
+const { createAccess, defaultAllow, defaultConfirm, alwaysChecked, statusText, normalize } = require('../lib/tool-access');
 const { readOnlyOf, describeTool, mayDestroy, opensWorld, localSource, withAccess, withClosedWorld } = require('../lib/tool-source');
 
 const tools = names => names.map(name => ({ name }));
@@ -44,7 +44,37 @@ describe('lib/tool-access', function () {
     });
 });
 
+describe('the always column', function () {
+    const marked = { name: 'm', upfront: true };
+    const plain  = { name: 'p' };
+
+    it('starts as the server marked its tools', function () {
+        assert.strictEqual(alwaysChecked(marked, undefined), true);
+        assert.strictEqual(alwaysChecked(marked, { known: [], always: [] }), true);
+        assert.strictEqual(alwaysChecked(plain, { known: [], always: [] }), false);
+    });
+
+    it('keeps a saved choice, also against the mark', function () {
+        assert.strictEqual(alwaysChecked(marked, { known: ['m'], always: [] }), false);
+        assert.strictEqual(alwaysChecked(plain, { known: ['p'], always: ['p'] }), true);
+    });
+
+    it('suggests a marked tool the server added since', function () {
+        assert.strictEqual(alwaysChecked(marked, { known: ['p'], always: [] }), true);
+        assert.strictEqual(alwaysChecked(plain, { known: ['m'], always: [] }), false);
+    });
+});
+
 describe('lib/tool-source', function () {
+    it('reads anthropic/alwaysLoad as upfront, only when it is true', function () {
+        const of = _meta => describeTool({ name: 't', _meta });
+        assert.strictEqual(of({ 'anthropic/alwaysLoad': true }).upfront, true);
+        for (const meta of [{ 'anthropic/alwaysLoad': false }, { 'anthropic/alwaysLoad': 'true' }, {}, null, undefined]) {
+            assert.ok(!('upfront' in of(meta)), JSON.stringify(meta));
+        }
+    });
+
+
     it('reads readOnly from MCP annotations, provider metadata or access', function () {
         assert.strictEqual(readOnlyOf({ annotations: { readOnlyHint: true } }), true);
         assert.strictEqual(readOnlyOf({ readOnly: false }), false);

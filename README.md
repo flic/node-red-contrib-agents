@@ -40,7 +40,8 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   Nothing is sent to it; the wire is the configuration. Its **Server** is an MCP server node
   (required since 0.19.0).
   - **Tools**: the approved ones only (default), or all. **Always**: shown to the model even when
-    the agent uses tool search. **Confirm**: a person approves each call first (below).
+    the agent uses tool search; checked from the start for tools the server marks with
+    `_meta["anthropic/alwaysLoad"]` (0.26.0). **Confirm**: a person approves each call first (below).
   - **Tool prefix**: put before each tool name with `__`, so the model can tell servers with the
     same tools apart (`nodered_hemma__list_flows`, `nodered_landet__list_flows`). The server is
     called with the tool's own name, and the approved list uses the own names too.

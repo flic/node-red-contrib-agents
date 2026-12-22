@@ -95,7 +95,10 @@
     nothing as the open world.</p>
     <p><strong>Always</strong>: for an agent with tool search on, these tools are shown to the model
     from the start; the others it finds with <code>search_tools</code>. Without tool search the
-    column does nothing. <em>always: all / none</em> makes a small server always present.</p>
+    column does nothing. A tool the server marks to be loaded from the start
+    (<code>_meta["anthropic/alwaysLoad"]</code>, shown as <em>upfront</em>) is checked the first time
+    and when the server adds it later; a choice already saved is kept, and nothing changes until the
+    node is saved. <em>always: all / none</em> makes a small server always present.</p>
     <p><strong>Confirm</strong>: a person approves each call before it is made (see the LLM-Agent's
     help, <em>Confirmation</em>). It guards against instructions hidden in what the agent reads. The
     tools that may change or remove something are suggested — all but those marked <em>read</em> or
@@ -461,6 +464,8 @@
                 const allow = new Set(access.allow || []);
                 const always = new Set(access.always || []);
                 const first = known.size === 0;
+                // As lib/tool-access alwaysChecked: the server's mark for tools not seen before, else the saved choice.
+                const pinned = t => known.has(t.name) ? always.has(t.name) : t.upfront === true;
                 const table = $('<table style="width:100%; border-collapse:collapse;">').appendTo(out);
                 // A node saved before confirm existed, and tools seen for the first time, get the suggestion.
                 const confirm = new Set(access.confirm || []);
@@ -479,7 +484,7 @@
                             .on('change', function () { $(this).data('approved', $(this).prop('checked')); })).appendTo(row);
                     $('<td style="width:40px; vertical-align:top;" title="Shown to the model even with tool search">').append(
                         $('<input type="checkbox" class="ftb-agent-mcp-always" style="width:auto; margin:2px 0 0 0;">')
-                            .attr('data-name', t.name).prop('checked', always.has(t.name))).appendTo(row);
+                            .attr('data-name', t.name).prop('checked', pinned(t))).appendTo(row);
                     $('<td style="width:48px; vertical-align:top;" title="A person approves each call">').append(
                         $('<input type="checkbox" class="ftb-agent-mcp-confirm" style="width:auto; margin:2px 0 0 0;">')
                             .attr('data-name', t.name).prop('checked', confirmed(t))).appendTo(row);
@@ -490,6 +495,7 @@
                     else if (t.readOnly === false) cell.append(badge('write', '#c63'));
                     if (t.readOnly === false && t.idempotent === true) cell.append(badge('repeatable', '#888'));
                     if (t.openWorld === true) cell.append(badge('open world', '#77a'));
+                    if (t.upfront === true) cell.append(badge('upfront', '#77a'));
                     if (!first && !known.has(t.name)) cell.append(badge('new', '#36c'));
                     if (t.description) cell.append($('<div style="opacity:0.75;">').text(String(t.description).slice(0, 160)));
                 });
