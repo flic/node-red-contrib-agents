@@ -58,6 +58,11 @@
         <input type="text" id="node-input-capChars" style="width:90px"> characters
     </div>
     <div class="form-row">
+        <label>&nbsp;</label>
+        <input type="checkbox" id="node-input-readResults" style="display:inline-block; width:auto; vertical-align:top;">
+        <label for="node-input-readResults" style="width:auto;">Keep what is cut, and let the model read it</label>
+    </div>
+    <div class="form-row">
         <label for="node-input-approveWith"><i class="fa fa-check-square-o"></i> Approve with</label>
         <input type="text" id="node-input-approveWith" style="width:70%" placeholder="default: ja, yes, ok, kör, godkänn, 👍 …">
     </div>
@@ -297,6 +302,7 @@
             maxSteps:     { value: '10', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             timeout:      { value: '120', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             capChars:     { value: '40000', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            readResults:  { value: true },
             prefixTime:   { value: true },
             toolSearch:   { value: 'auto' },
             toolSearchChars: { value: '12000', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
@@ -340,6 +346,8 @@
                         .append(document.createTextNode(' ' + text)).appendTo(list);
                 });
             }
+            // A node saved before 0.27.0 has no choice saved, and runs with it on.
+            $('#node-input-readResults').prop('checked', node.readResults !== false);
             $('#node-input-input').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str'],
                 typeField: '#node-input-inputType' });
 

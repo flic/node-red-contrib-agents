@@ -1,0 +1,56 @@
+<script type="text/html" data-template-name="ftb-agent-trace">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Trace">
+    </div>
+    <div class="form-row">
+        <label>&nbsp;</label>
+        <input type="checkbox" id="node-input-texts" style="display:inline-block; width:auto; vertical-align:top;">
+        <label for="node-input-texts" style="width:auto;">Questions, answers and tool arguments</label>
+    </div>
+    <div class="form-row">
+        <label for="node-input-maxChars"><i class="fa fa-scissors"></i> Cut texts at</label>
+        <input type="text" id="node-input-maxChars" style="width:90px"> characters
+    </div>
+</script>
+
+<script type="text/html" data-help-name="ftb-agent-trace">
+    <p>Sends what the conversations, dispatchers and agents of this Node-RED do with each question, one
+    message per event. Wire it to a <strong>file</strong> node that appends one JSON object per line, and
+    a question can be followed from what was asked to what was answered: which agent got it and why, which
+    tools it called, what it cost and what the person said next.</p>
+    <p>It hears every tab. Nothing is kept in the node, and without one deployed nothing is told.</p>
+    <h3>Output</h3>
+    <dl class="message-properties">
+        <dt>topic <span class="property-type">string</span></dt>
+        <dd><code>turn</code> (a person said something), <code>route</code> (a dispatcher's model chose),
+        <code>agent</code> (an agent's run), <code>answer</code> (a dispatcher's answer) or <code>end</code>
+        (the turn is answered).</dd>
+        <dt>payload <span class="property-type">object</span></dt>
+        <dd>The event: <code>time</code>, <code>type</code>, <code>question</code> and what belongs to its type.</dd>
+        <dt>correlationId <span class="property-type">string</span></dt>
+        <dd>The question, the same in all its events and in the model endpoint's logs.</dd>
+    </dl>
+    <h3>Details</h3>
+    <p>With <strong>Questions, answers and tool arguments</strong> off, only their lengths are sent. Tool
+    results are never sent, only how long they were. The rest is for you to decide in the flow: how long the
+    log is kept, and who may read it — it holds what people asked.</p>
+</script>
+
+<script type="text/javascript">
+    RED.nodes.registerType('ftb-agent-trace', {
+        category: 'AI agents',
+        color: '#b3b3ff',
+        paletteLabel: 'Trace',
+        defaults: {
+            name: { value: '' },
+            texts: { value: true },
+            maxChars: { value: '4000', validate: v => v === undefined || v === '' || /^\d+$/.test(v) }
+        },
+        inputs: 0,
+        outputs: 1,
+        outputLabels: ['one message per event'],
+        icon: 'font-awesome/fa-list-ol',
+        label: function () { return this.name || 'Trace'; }
+    });
+</script>

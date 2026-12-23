@@ -14,6 +14,7 @@
 //   answer output of a dispatcher can be wired to the Conversation Out of every channel, without a switch.
 
 const { parseReply } = require('../lib/conversation-text');
+const trace = require('../lib/trace');
 
 module.exports = function (RED) {
     function ConversationOut(config) {
@@ -46,6 +47,9 @@ module.exports = function (RED) {
                 node.warn('The turn could not be written: ' + e.message);
             }
             const c = msg.conversation;
+            const answer = msg.payload;
+            trace.emit('end', () => ({ question: msg.correlationId, conversation: conv.name || conv.id, session: own.id, turn: own.turn,
+                caller: own.caller, answer, ...(msg.agent && msg.agent.pending ? { pending: true } : {}) }));
             if (c && typeof c === 'object') msg.conversation = { id: c.id, thread: c.thread, caller: c.caller, turn: c.turn, isNew: c.isNew, source: c.source };
             if (conv.protocol) {
                 const { react, text } = parseReply(msg.payload);

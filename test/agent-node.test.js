@@ -269,7 +269,7 @@ describe('ftb-agent node', function () {
         const node = createAgent(RED, {});
         const { msg, progress } = await run(node, { payload: 'next train?', jwtClaims: { sub: 'u1' } });
         assert.strictEqual(msg.payload, 'In 5 minutes.');
-        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['sl_departures']);
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['sl_departures', 'read_result']);
         assert.deepStrictEqual(calls, [{ name: 'sl_departures', args: { stop: 'Odenplan' }, claims: { sub: 'u1' }, meta: { caller: 'u1' } }]);
         assert.strictEqual(m.seen[0].user, 'u1');
         assert.strictEqual(progress.length, 1);
@@ -360,7 +360,7 @@ describe('ftb-agent node', function () {
             access: { mode: 'approved', allow: ['list_flows'], known: ['list_flows', 'delete_flow'] } });
         const { msg } = await run(createAgent(RED, {}), { payload: 'flows?' });
         assert.strictEqual(msg.payload, 'None.');
-        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['nodered_hemma__list_flows']);
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['nodered_hemma__list_flows', 'read_result']);
         assert.deepStrictEqual(calls, ['list_flows']);
     });
 
@@ -392,7 +392,7 @@ describe('ftb-agent node', function () {
         const node = createAgent(RED, {});
         const { msg } = await run(node, { payload: 'q' });
         assert.strictEqual(msg.payload, 'ok');
-        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['a_tool', 'b_tool']);
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['a_tool', 'b_tool', 'read_result']);
         assert.strictEqual(m.seen[1].messages.find(x => x.role === 'tool').content, OPEN_WORLD_NOTE + 'from b_tool');
     });
 
@@ -422,7 +422,7 @@ describe('ftb-agent node', function () {
         const system = m.seen[0].messages[0].content;
         assert.match(system, /^Be brief\.\n\n## Skills\n/);
         assert.match(system, /- restart: A container must be restarted\.\n- logs: Someone asks for logs\.$/);
-        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['load_skill']);
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['load_skill', 'read_result']);
         assert.deepStrictEqual(m.seen[0].tools[0].function.parameters.properties.name.enum, ['restart', 'logs']);
         assert.strictEqual(m.seen[1].messages.find(x => x.role === 'tool').content, '# Skill: restart\n\nStep 1: ask first.');
         assert.deepStrictEqual(msg.agent.warnings, ['Two skills are named "restart"; the agent gets the first one']);
@@ -557,21 +557,21 @@ describe('ftb-agent node', function () {
         const { msg } = await run(node, await c.say({ payload: 'why?', sessionId: 's1', jwtClaims: { sub: 'u' } }));
         await c.done(msg);
         assert.strictEqual(msg.payload, 'answer 3');
-        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['list_containers', 'search_tools']);
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['list_containers', 'search_tools', 'read_result']);
         assert.match(m.seen[0].messages[0].content, /## More tools\n[\s\S]*Tools you can load:\n- Arcane: get_container, container_logs, list_images$/);
-        assert.deepStrictEqual(m.seen[2].tools.map(t => t.function.name), ['list_containers', 'container_logs', 'search_tools']);
+        assert.deepStrictEqual(m.seen[2].tools.map(t => t.function.name), ['list_containers', 'container_logs', 'search_tools', 'read_result']);
         assert.deepStrictEqual(msg.agent.toolSearch, { active: true, offered: 4, loaded: ['container_logs'] });
         assert.deepStrictEqual(RED.globalData.get('ftb-agents:conversation:u:s1').tools, { agent1: ['container_logs'] });
 
         // The next turn in the session starts with container_logs loaded.
         await run(node, await c.say({ payload: 'and now?', sessionId: 's1', jwtClaims: { sub: 'u' } }));
         c.stop();
-        assert.deepStrictEqual(m.seen[3].tools.map(t => t.function.name), ['list_containers', 'container_logs', 'search_tools']);
+        assert.deepStrictEqual(m.seen[3].tools.map(t => t.function.name), ['list_containers', 'container_logs', 'search_tools', 'read_result']);
 
         // Under the limit: every definition, no search.
         const below = createAgent(RED, { prefixTime: false, instructions: 'x', toolSearch: 'auto' });
         await run(below, { payload: 'q' });
-        assert.deepStrictEqual(m.seen[4].tools.map(t => t.function.name), names);
+        assert.deepStrictEqual(m.seen[4].tools.map(t => t.function.name), names.concat('read_result'));
         assert.ok(!m.seen[4].messages[0].content.includes('More tools'));
     });
 
@@ -699,7 +699,7 @@ describe('ftb-agent-mcp node', function () {
         ]);
         createMcpNode(RED, nodes, { id: 'tc', name: 'Hemma', connection: 'server', server: 'srv', access: { mode: 'all' } });
         await run(createAgent(RED, { identity: 'idHemmet' }), { payload: 'q' });
-        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['as_idHemmet']);
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['as_idHemmet', 'read_result']);
 
         const { msg } = await run(createAgent(RED, {}), { payload: 'q' });
         assert.ok(JSON.stringify(msg.agent.warnings).includes('this agent has none'), JSON.stringify(msg.agent.warnings));
@@ -1486,5 +1486,59 @@ describe('ftb-agent-dispatcher as an orchestrator', function () {
         assert.strictEqual(sentOut, false);
         assert.match(c.cout._status.text, /1 for a dispatcher, passed over/);
         c.stop();
+    });
+});
+
+describe('the trace of a question', function () {
+    const trace = require('../lib/trace');
+
+    it('follows it from the turn, through the choice and the agent with its calls, to the answer', async function () {
+        const events = [];
+        const off = trace.listen(e => events.push(e));
+        try {
+            const m = model([transfer('transfer_to_docker'), { role: 'assistant', content: null, tool_calls: [
+                { id: 'a', type: 'function', function: { name: 'read_result', arguments: '{"id":"r7"}' } }] },
+            { role: 'assistant', content: 'Caddy is up.' }]);
+            const RED = red({ model1: m, tools1: { id: 'tools1', agentToolSource: () => ({ label: 'T',
+                list: async () => [{ name: 'list_containers', openWorld: false }], call: async () => ({ content: [] }) }) } },
+            [{ id: 'agent1', wires: [[], [], ['tools1']] }]);
+            const c = conversation(RED, {});
+            const disp = createDispatcher(RED, { mode: 'orchestrator' });
+            const dout = createDispatcherOut(RED);
+            const out = sent(disp);
+            const agent = createAgent(RED, { name: 'Docker', wires: [[], [], ['tools1']] });
+            const turn = await c.say({ _msgid: 'm1', payload: 'is caddy up?', sessionId: 's', jwtClaims: { sub: 'fredrik' } });
+            await input(disp, turn);
+            await until(() => sentOn(out, 3).length);
+            const r = await run(agent, sentOn(out, 3)[0]);
+            await back(dout, r.msg);
+            await c.done(sentOn(out, 0)[0]);
+            c.stop();
+        } finally { off(); }
+        assert.deepStrictEqual(events.map(e => e.type), ['turn', 'route', 'agent', 'answer', 'end']);
+        assert.deepStrictEqual([...new Set(events.map(e => e.question))], ['m1']);
+        assert.strictEqual(new Set(events.map(e => e.session)).size, 1);
+        const [turn, route, agent, answer, end] = events;
+        assert.deepStrictEqual([turn.input, turn.caller], ['is caddy up?', 'fredrik']);
+        assert.deepStrictEqual([route.kind, route.round, route.tasks, route.offered], ['handoff', 1, [{ route: 'Docker' }], ['Docker', 'Node-RED', 'generalist']]);
+        assert.deepStrictEqual([agent.from, agent.route, agent.kind, agent.answer], ['Bob', 'Docker', 'question', 'Caddy is up.']);
+        assert.deepStrictEqual(agent.toolCalls.map(t => [t.tool, t.ok, t.args]), [['read_result', false, { id: 'r7' }]]);
+        assert.deepStrictEqual([answer.route, answer.answer, end.answer], ['Docker', 'Caddy is up.', 'Caddy is up.']);
+    });
+
+    it('tells an agent that failed too, with the calls it had made, and a dispatcher whose model did', async function () {
+        const events = [];
+        const off = trace.listen(e => events.push(e));
+        try {
+            const bad = { model: 'm', chat: async () => { throw new Error('fetch failed'); } };
+            const RED = red({ model1: bad }, []);
+            await run(createAgent(RED, {}), { payload: 'q', correlationId: 'c9' });
+            const disp = createDispatcher(red({ model1: bad }, []), { mode: 'router' });
+            await input(disp, { payload: 'q', correlationId: 'c10' });
+            disp.emit('close');
+        } finally { off(); }
+        assert.deepStrictEqual(events.map(e => [e.type, e.question, e.error || e.reason]), [['agent', 'c9', 'fetch failed'], ['route', 'c10', 'fetch failed']]);
+        assert.deepStrictEqual(events[0].toolCalls, []);
+        assert.deepStrictEqual(events[1].tasks, [{ route: 'generalist' }]);
     });
 });

@@ -12,6 +12,7 @@
 // of another one passes it over, so one answer output can be wired to every channel's Conversation Out.
 
 const { inputText } = require('./agent');
+const trace = require('../lib/trace');
 
 module.exports = function (RED) {
     function ConversationIn(config) {
@@ -78,6 +79,11 @@ module.exports = function (RED) {
                         const parts = [m.context, instruction, conv.protocol ? conv.protocolText : '']
                             .filter(p => typeof p === 'string' && p.trim());
                         if (parts.length) m.context = parts.join('\n\n');
+                        // The question's id from the start, as the dispatcher and the agent would set it.
+                        if (!m.correlationId && m._msgid) m.correlationId = m._msgid;
+                        const c = m.conversation || {};
+                        trace.emit('turn', () => ({ question: m.correlationId, conversation: conv.name || conv.id, session: c.id, turn: c.turn,
+                            caller: c.caller, isNew: c.isNew, input: c.input === undefined ? text : c.input }));
                         turns++;
                         node.status({ fill: 'blue', shape: 'dot', text: 'turn ' + turns + (m.conversation && m.conversation.isNew ? ', new session' : '') });
                         if (thread) node.send([null, eventFrom(m, 'typing', { typing: true })]);

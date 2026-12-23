@@ -40,6 +40,8 @@ const { buildSystemPrompt } = require('../lib/template');
 const { approvePattern, renderRequest, notMadeNote, isApprovalAnswer } = require('../lib/confirm');
 const { ownedPrompt, reportBackSource } = require('../lib/report-back');
 const logins = require('../lib/logins');
+const { READ_TOOL } = require('../lib/result-store');
+const trace = require('../lib/trace');
 
 const APPROVAL_PORT = 3;
 
@@ -71,10 +73,11 @@ function channelFields(msg, clone) {
 
 // The line a person waiting sees: the model's own words beside the calls when it wrote some (the
 // channel's instruction asks for them), else which tool runs. Tool search alone says nothing.
+const QUIET = new Set(['Searching for tools', 'Reading a saved result']);
 const FALLBACK = { sv: tool => 'Använder ' + tool, en: tool => 'Using ' + tool };
 function progressLine(p, lang) {
     if (p.note) return p.note;
-    if (!p.tool || p.label === 'Searching for tools') return null;
+    if (!p.tool || QUIET.has(p.label)) return null;
     return (lang === 'sv' ? FALLBACK.sv : FALLBACK.en)(p.tool);
 }
 
@@ -174,7 +177,7 @@ module.exports = function (RED) {
             const { sources, skills, blocks, warnings: wiredWarnings } = await wired(c.signal);
             const all = sources.concat(skills.length ? [skillSource(skills)] : [],
                 c.role === 'orchestrator' ? [reportBackSource()] : []);
-            const toolset = await buildToolset(all, c.signal, { reserved: [SEARCH_TOOL], ctx: c.toolCtx });
+            const toolset = await buildToolset(all, c.signal, { reserved: [SEARCH_TOOL, READ_TOOL], ctx: c.toolCtx });
             toolset.warnings.unshift(...wiredWarnings);
             for (const w of toolset.warnings) node.warn(w);
 
@@ -218,6 +221,8 @@ module.exports = function (RED) {
                     input: c.input,
                     maxSteps,
                     capChars,
+                    readResults: config.readResults !== false,
+                    onToolCall: t => c.made.push(t),
                     signal: c.signal,
                     user: c.toolCtx && c.toolCtx.caller,
                     metadata: { agent: name, correlation_id: String(c.correlationId || ''),
@@ -336,6 +341,13 @@ module.exports = function (RED) {
             // Who asks (lib/identity.js), for the model endpoint's user, {{user}} and tools that answer
             // per person.
             const asked = msg.conversation && typeof msg.conversation === 'object' ? msg.conversation : {};
+            // For the trace: the run as it went, told once however it ends.
+            const made = [];
+            let question = '';
+            const d = msg.dispatch && typeof msg.dispatch === 'object' ? msg.dispatch : {};
+            const tell = extra => trace.emit('agent', () => ({ question: correlationId, session: conversationId, agent: name,
+                model: model && model.model, caller: toolCtx.caller, from: d.from, route: d.route, kind: d.kind, round: d.round,
+                input: question, toolCalls: made, ms: Date.now() - started, ...extra }));
             const toolCtx = { claims, correlationId, caller: whoAsks(asked.caller, claims) };
             // Logins the tools found missing (lib/logins.js), one line each at the end of the answer.
             // An orchestrator's task leaves them for the agent that sums up (the same correlation id).
@@ -350,6 +362,7 @@ module.exports = function (RED) {
                 if (!model) throw new Error('No model configured');
                 const input = lateApproval ? lateApproval.pending.input
                     : inputText(RED.util.evaluateNodeProperty(config.input || 'payload', config.inputType || 'msg', node, msg));
+                question = input;
                 if (!input.trim()) throw new Error('The input is empty');
                 let history = conv && Array.isArray(conv.history) ? conv.history : [];
                 const loadedTools = conv && conv.tools && Array.isArray(conv.tools[node.id]) ? conv.tools[node.id] : [];
@@ -386,7 +399,7 @@ module.exports = function (RED) {
 
                 const { result, toolset, searchActive, pending } = await converse({
                     msg, send, input, history, claims, correlationId, conversationId, canPause, role, outer,
-                    resume, signal: ctrl.signal, timer, loadedTools, toolCtx
+                    resume, signal: ctrl.signal, timer, loadedTools, toolCtx, made
                 });
 
                 const info = {
@@ -397,6 +410,9 @@ module.exports = function (RED) {
                     ...(role ? { dispatch: role } : {}),
                     ...(resume ? { resumed: { id: lateApproval ? lateApproval.pending.id : undefined, approved: resume.approved } } : {})
                 };
+                tell({ answer: pending ? pending.text : result.text, modelCalls: result.modelCalls, usage: result.usage,
+                    ...(result.ended ? { report: result.ended } : {}), ...(pending ? { pending: true } : {}),
+                    ...(resume ? { approved: resume.approved } : {}), ...(result.stepLimitReached ? { stepLimitReached: true } : {}) });
                 if (pending) {
                     // Conversation Out keeps the call; the request is the answer for now.
                     conv.pending = pending;
@@ -423,6 +439,7 @@ module.exports = function (RED) {
             } catch (e) {
                 const reason = ctrl.signal.aborted && ctrl.signal.reason ? ctrl.signal.reason.message : e.message;
                 node.status({ fill: 'red', shape: 'dot', text: reason.slice(0, 40) });
+                tell({ error: reason });
                 if (config.onError === 'catch') {
                     done(new Error(reason));
                 } else {

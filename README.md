@@ -71,6 +71,8 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   channel when a turn starts (typing) and ends without an answer, and when it was reset.
 - **Conversation Out** (`ftb-agent-conversation-out`): the answer to a turn — writes it once,
   whoever answered, and lets the thread's next turn go.
+- **Trace** (`ftb-agent-trace`, 0.27.0): one message per event for every question the package's nodes
+  handle in this Node-RED, for a file node to keep (below).
 - **LLM-Agent** (`ftb-agent`): instructions and limits. It keeps no memory of its own.
   - Output 1 is the answer, with the incoming message passed through.
   - Output 2 sends a status line per tool call, without arguments: `payload` is the line,
@@ -138,6 +140,14 @@ results of one round of tool calls together. Short results stay whole, and the l
 is left; a cut result ends with a note asking the model to narrow the call. An unfiltered container
 list was over 200 000 tokens when we measured it. A round on haven with twenty parallel calls gave
 84 700 characters, though no single result reached 25 000.
+
+**What is cut can be read (0.27.0).** With *Keep what is cut* (on by default) a result over the cap is
+kept whole for the rest of the run, and the note where it was cut names it (`r1`). The model looks in it
+with `read_result`: the places that hold a text, or a part from a position, 8 000 characters at a time.
+The cap can then be set lower without losing anything. The search is plain text, never a pattern, and a
+part of an answer from the open world carries the same note as the answer did. The tool is offered from
+the first call, since a tool list that changes in the middle of a run costs the prompt cache. Nothing is
+kept between runs, so a call approved in a later message starts without it.
 
 **Instructions are a template.**
 - The node fills the placeholders at the start of each run. This is not Node-RED's Mustache, and
@@ -514,6 +524,28 @@ In both modes:
   `msg.parts` to a Join and a summing agent; both are gone. A node saved with *Owns the question* is an
   orchestrator, any other a router — and its wires need the answer and progress outputs first (open
   it in the editor and save, or move them by hand).
+
+### Trace
+
+A **Trace** node sends what the nodes do with each question, one message per event. Wired to a file node
+that appends one JSON object per line, it answers why a question went where it did, what it cost, and what
+the person said next. It hears every tab, keeps nothing, and without one deployed nothing is told.
+
+| `topic` | From | Holds, besides `time`, `question` and `session` |
+|---|---|---|
+| `turn` | Conversation In | `conversation`, `turn`, `caller`, `input` |
+| `route` | Dispatcher, each choice | `round`, `kind`, `tasks`, `reason` (when it is a fallback), `offered`, `usage`, `ms` |
+| `agent` | LLM-Agent, each run | `from`, `route`, `kind`, `input`, `answer`, `toolCalls` with `args`, `report`, `pending`, `error`, `usage`, `ms` |
+| `answer` | Dispatcher | `route`, `rounds`, `routedTo`, `answer`, `usage`, `ms` |
+| `end` | Conversation Out | `conversation`, `turn`, `answer` |
+
+- `question` is `msg.correlationId`, the same id as in the model endpoint's logs. Conversation In now
+  sets it, so the whole turn has one.
+- The next `turn` in the same `session` is the best sign of how an answer was received: a 👍, a
+  correction, the same question again.
+- **Texts** off sends only their lengths. Tool results are never sent, only how long they were. The log
+  holds what people asked: decide in the flow how long it is kept and who may read it.
+- An event that cannot be built or sent never costs anyone their answer.
 
 ## Not included (yet)
 

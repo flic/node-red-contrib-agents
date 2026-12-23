@@ -34,6 +34,7 @@ const { inputText, channelFields } = require('./agent');
 const dispatchCalls = require('../lib/dispatch-calls');
 const { approvePattern, notMadeNote } = require('../lib/confirm');
 const { wiredNodes } = require('../lib/wiring');
+const trace = require('../lib/trace');
 
 module.exports = function (RED) {
     function Dispatcher(config) {
@@ -160,6 +161,9 @@ module.exports = function (RED) {
             cleanup(q);
             const o = q.msg;
             o.payload = a ? a.msg.payload : text;
+            trace.emit('answer', () => ({ question: q.correlationId, session: q.conv ? q.conv.id : undefined, dispatcher: name, mode,
+                caller: q.asking, route: a ? a.route : undefined, rounds: q.round, routedTo: q.routedTo, input: q.input, answer: a ? a.text : text,
+                usage: q.usage, ms: Date.now() - q.started, ...(extra || {}) }));
             o.agent = a && a.agent ? Object.assign({}, a.agent) : { name, error: extra && extra.error };
             if (a && a.pending && o.conversation && typeof o.conversation === 'object') o.conversation.pending = a.pending;
             o.dispatch = { from: name, route: a ? a.route : undefined, mode, chain: q.chain, session: q.conv ? q.conv.id : undefined,
@@ -181,6 +185,12 @@ module.exports = function (RED) {
             node.warn('The question took longer than ' + budgetMs / 1000 + ' s' + (missing.length ? '; no answer from ' + missing.join(', ') : '') + '.');
             finish(q, null, text, { expired: true });
         }
+
+        // A choice of the model's, or what stood in for one, for the trace.
+        const chose = (q, from, kind, tasks, reason, usage) => trace.emit('route', () => ({ question: q.correlationId,
+            session: q.conv ? q.conv.id : undefined, dispatcher: name, model: model && model.model, mode, round: q.round, input: q.input, kind,
+            tasks: tasks.map(t => ({ route: t.route.name, ...(t.task ? { task: t.task } : {}) })), reason,
+            offered: (routing.taskRoutes || routing.offered).map(r => r.name), usage, ms: Date.now() - from }));
 
         // A model call of this question, with the dispatcher's time limit, aborted when the question ends.
         async function chat(q, args) {
@@ -227,6 +237,7 @@ module.exports = function (RED) {
         }
 
         async function coordinate(q) {
+            const from = Date.now();
             try {
                 const res = await chat(q, {
                     messages: [{ role: 'system', content: systemFor(q, coordinatorPrompt()) },
@@ -236,6 +247,7 @@ module.exports = function (RED) {
                 });
                 if (!questions.has(q.id)) return;
                 const d = decideNext(res.message || {}, routing, q.answers);
+                chose(q, from, d.kind, d.tasks || [], d.reason, res.usage);
                 if (d.kind === 'delegate') {
                     q.round += 1;
                     return sendTasks(q, d.tasks.map(t => ({ route: t.route, task: t.task, kind: 'task' })));
@@ -243,6 +255,7 @@ module.exports = function (RED) {
                 sumUp(q);
             } catch (e) {
                 if (!questions.has(q.id)) return;
+                chose(q, from, 'sum_up', [], e.message);
                 node.warn('Choosing the next round failed (' + e.message + '); the answers are summed up.');
                 sumUp(q);
             }
@@ -297,6 +310,7 @@ module.exports = function (RED) {
             if (q.timer.unref) q.timer.unref();
             questions.set(q.id, q);
             node.status({ fill: 'blue', shape: 'dot', text: 'routing' });
+            let from = Date.now();
             const asQuestion = route => [{ route, task: q.input, kind: 'question' }];
             try {
                 if (!model) throw new Error('No model configured');
@@ -326,11 +340,14 @@ module.exports = function (RED) {
                     conv.history = history;
                 }
 
+                from = Date.now();
                 const res = await chat(q, {
                     messages: [{ role: 'system', content: systemFor(q, routingPrompt(routing)) }, ...history, { role: 'user', content: q.input }],
                     tools: routing.tools.length ? routing.tools : undefined
                 });
                 const decision = decide(res.message || {}, routing);
+                chose(q, from, decision.kind, decision.kind === 'delegate' ? decision.tasks : [{ route: decision.route || otherRoute }],
+                    decision.reason, res.usage);
                 if (decision.kind === 'other') {
                     if (decision.reason) node.warn(decision.reason + ' The question goes to the generalist.');
                     sendTasks(q, asQuestion(otherRoute));
@@ -346,6 +363,7 @@ module.exports = function (RED) {
                     node.status({ fill: 'red', shape: 'dot', text: e.message.slice(0, 40) });
                     return done(e);
                 }
+                chose(q, from, 'other', [{ route: otherRoute }], e.message);
                 node.warn(e.message + ' The question goes to the generalist.');
                 sendTasks(q, asQuestion(otherRoute));
                 done();

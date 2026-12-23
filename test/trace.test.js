@@ -1,0 +1,80 @@
+'use strict';
+// The trace: what the nodes tell about a question, as events, and the Trace node that sends them on.
+const assert = require('node:assert');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const trace = require('../lib/trace');
+
+const NODE = path.join(__dirname, '..', 'nodes', 'agent-trace.js');
+function traceNode(config) {
+    const types = {};
+    const RED = { nodes: { createNode(n, c) { n.id = c.id; n.status = s => { n._status = s; }; n.send = m => n.emit('sent', m); },
+        registerType: (t, f) => { types[t] = f; } } };
+    delete require.cache[require.resolve(NODE)];
+    require(NODE)(RED);
+    const node = new EventEmitter();
+    types['ftb-agent-trace'].call(node, Object.assign({ id: 't1' }, config));
+    const got = [];
+    node.on('sent', m => got.push(m));
+    return { node, got };
+}
+const stop = node => node.emit('close');
+
+describe('lib/trace', function () {
+    it('costs nothing without a listener: the event is not even built', function () {
+        let built = 0;
+        trace.emit('agent', () => { built++; return {}; });
+        assert.strictEqual(built, 0);
+    });
+
+    it('gives each event a type, a time and the question it belongs to', function () {
+        const got = [];
+        const off = trace.listen(e => got.push(e));
+        trace.emit('agent', () => ({ question: 'c1', agent: 'Docker' }));
+        off();
+        trace.emit('agent', () => ({ question: 'c2' }));
+        assert.strictEqual(got.length, 1);
+        assert.deepStrictEqual([got[0].type, got[0].question, got[0].agent], ['agent', 'c1', 'Docker']);
+        assert.ok(!isNaN(Date.parse(got[0].time)));
+    });
+
+    it('never fails the node that tells: not for an event that cannot be built, nor for a listener that throws', function () {
+        const got = [];
+        const off1 = trace.listen(() => { throw new Error('disk full'); });
+        const off2 = trace.listen(e => got.push(e));
+        trace.emit('agent', () => ({ question: 'c1' }));
+        trace.emit('agent', () => { throw new Error('x'); });
+        off1(); off2();
+        assert.strictEqual(got.length, 1);
+    });
+});
+
+describe('ftb-agent-trace node', function () {
+    it('sends each event as a message, texts and arguments included, and stops when closed', function () {
+        const { node, got } = traceNode({});
+        trace.emit('agent', () => ({ question: 'c1', input: 'q', answer: 'a', toolCalls: [{ tool: 't', args: { x: 1 }, ok: true }] }));
+        stop(node);
+        trace.emit('agent', () => ({ question: 'c2' }));
+        assert.strictEqual(got.length, 1);
+        assert.deepStrictEqual([got[0].topic, got[0].correlationId, got[0].payload.input, got[0].payload.toolCalls[0].args], ['agent', 'c1', 'q', { x: 1 }]);
+    });
+
+    it('leaves the texts out when told to, and says how long they were', function () {
+        const { node, got } = traceNode({ texts: false });
+        trace.emit('route', () => ({ question: 'c1', input: 'secret', tasks: [{ route: 'Docker', task: 'secret' }] }));
+        trace.emit('agent', () => ({ question: 'c1', input: 'secret', answer: 'secret', report: { done: 'secret', missing: 'secret' },
+            toolCalls: [{ tool: 't', args: { x: 'secret' }, ok: true }], error: 'timed out' }));
+        stop(node);
+        assert.ok(!JSON.stringify(got).includes('secret'), JSON.stringify(got));
+        assert.deepStrictEqual(got[0].payload.tasks, [{ route: 'Docker', taskChars: 6 }]);
+        assert.deepStrictEqual([got[1].payload.inputChars, got[1].payload.toolCalls[0].tool, got[1].payload.error, got[1].payload.reported], [6, 't', 'timed out', true]);
+    });
+
+    it('cuts long texts, so one answer cannot fill the log', function () {
+        const { node, got } = traceNode({ maxChars: '10' });
+        trace.emit('agent', () => ({ question: 'c1', input: 'x'.repeat(50), toolCalls: [{ tool: 't', args: { big: 'y'.repeat(50) }, ok: true }] }));
+        stop(node);
+        assert.strictEqual(got[0].payload.input, 'x'.repeat(10) + '… (50 characters)');
+        assert.match(got[0].payload.toolCalls[0].args, /^\{"big":"yy… \(\d+ characters\)$/);
+    });
+});
