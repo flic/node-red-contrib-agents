@@ -1052,6 +1052,34 @@ describe('ftb-agent behind a dispatcher', function () {
     });
 });
 
+describe('ftb-agent, a call that repeats itself (0.28.0)', function () {
+    const trace = require('../lib/trace');
+    it('answers from what it has, and says so in msg.agent, the status and the trace', async function () {
+        const m = model((req, n) => req.toolChoice === 'none' ? { role: 'assistant', content: 'found nothing' }
+            : { role: 'assistant', content: null, tool_calls: [{ id: 'r' + n, type: 'function', function: { name: 'status', arguments: '{}' } }] });
+        const nodes = { model1: m, srv: {
+            listTools: () => [{ name: 'status', readOnly: true, inputSchema: { type: 'object', properties: {} } }],
+            callTool: async () => ({ ok: true, text: 'empty' })
+        } };
+        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server' }, { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
+            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] }]);
+        createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', name: 'Arcane',
+            access: { mode: 'approved', allow: ['status'], known: ['status'] } });
+        const node = createAgent(RED, { prefixTime: false, instructions: 'x', wires: [[], [], ['tools1']] });
+        const events = [];
+        const off = trace.listen(e => events.push(e));
+        const { msg } = await run(node, { payload: 'q' });
+        off();
+        assert.strictEqual(msg.payload, 'found nothing');
+        assert.deepStrictEqual(msg.agent.repeatedCall, { tool: 'status', times: 8 });
+        assert.strictEqual(msg.agent.stepLimitReached, false);
+        assert.deepStrictEqual(events.find(e => e.type === 'agent').repeatedCall, { tool: 'status', times: 8 });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.strictEqual(node._status.fill, 'yellow');
+        assert.match(node._status.text, /stopped: status repeated/);
+    });
+});
+
 describe('ftb-agent confirmation', function () {
     // An agent with one local MCP Client, "Arcane": restart is marked confirm, status is not.
     function setup(script, agentConfig, extraConfigs) {

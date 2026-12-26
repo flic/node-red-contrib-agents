@@ -124,6 +124,7 @@
                 <dt>agent <span class="property-type">object</span></dt>
                 <dd><code>modelCalls</code>, <code>toolCalls</code> (tool, ok, truncated, chars, ms — never
                 arguments or results), <code>usage</code>, <code>stepLimitReached</code>,
+                <code>repeatedCall</code> (tool, times) when a call that repeated itself ended the run,
                 <code>durationMs</code>, and <code>error</code> when it failed.</dd>
             </dl>
         </li>
@@ -209,7 +210,9 @@
     <h3>Limits</h3>
     <dl class="message-properties">
         <dt>Max steps</dt><dd>Rounds of tool calls (default 10). At the limit the model answers once
-        more with tools switched off, from what it found.</dd>
+        more with tools switched off, from what it found. The same happens earlier when a call with the
+        same arguments has given the same result in eight rounds (the model is told at five); a result
+        that changes starts the count over.</dd>
         <dt>Cap results</dt><dd>For all the results of one round of tool calls together (default 40 000;
         0 is no cap). Short results stay whole, and the long ones share what is left; a cut result ends
         with a note asking the model to narrow the call.</dd>

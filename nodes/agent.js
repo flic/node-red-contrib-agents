@@ -412,7 +412,8 @@ module.exports = function (RED) {
                 };
                 tell({ answer: pending ? pending.text : result.text, modelCalls: result.modelCalls, usage: result.usage,
                     ...(result.ended ? { report: result.ended } : {}), ...(pending ? { pending: true } : {}),
-                    ...(resume ? { approved: resume.approved } : {}), ...(result.stepLimitReached ? { stepLimitReached: true } : {}) });
+                    ...(resume ? { approved: resume.approved } : {}), ...(result.stepLimitReached ? { stepLimitReached: true } : {}),
+                    ...(result.repeatedCall ? { repeatedCall: result.repeatedCall } : {}) });
                 if (pending) {
                     // Conversation Out keeps the call; the request is the answer for now.
                     conv.pending = pending;
@@ -431,10 +432,12 @@ module.exports = function (RED) {
                 }
                 msg.payload = withLogins(result.text, info);
                 if (lateApproval) delete msg.approval;
-                msg.agent = Object.assign(info, { stepLimitReached: result.stepLimitReached, durationMs: Date.now() - started });
+                msg.agent = Object.assign(info, { stepLimitReached: result.stepLimitReached,
+                    ...(result.repeatedCall ? { repeatedCall: result.repeatedCall } : {}), durationMs: Date.now() - started });
                 send([msg, null, null, null]);
-                node.status({ fill: 'green', shape: 'dot', text: ((Date.now() - started) / 1000).toFixed(1) + ' s, '
-                    + result.modelCalls + ' calls' });
+                node.status({ fill: result.repeatedCall ? 'yellow' : 'green', shape: 'dot',
+                    text: ((Date.now() - started) / 1000).toFixed(1) + ' s, ' + result.modelCalls + ' calls'
+                        + (result.repeatedCall ? ', stopped: ' + result.repeatedCall.tool + ' repeated' : '') });
                 done();
             } catch (e) {
                 const reason = ctrl.signal.aborted && ctrl.signal.reason ? ctrl.signal.reason.message : e.message;

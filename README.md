@@ -126,6 +126,13 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
   reason, so the model can try again.
 - When **Max steps** is reached, the model answers once more with tools switched off, using what it
   has found.
+- **A call that repeats itself ends the run the same way (0.28.0):** the same tool, with the same
+  arguments, giving the same result in eight rounds. At five the model gets a note to try something
+  else unless it is waiting. When stopped, it is told which call it was and asked to say what is
+  missing or was not done, and `msg.agent.repeatedCall` (also in the trace) holds the tool. A result
+  that changes starts the count over; equal calls in one round count once. A tool that should be
+  called over and over and always answers the same, such as "next track", is stopped after the
+  eighth call too.
 - Only the model endpoint failing ends a run. **On error** decides what happens then:
   - The default answers with the reason on output 1, so an MCP caller gets the reason instead of a
     timeout.
