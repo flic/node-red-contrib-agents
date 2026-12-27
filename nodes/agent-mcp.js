@@ -11,7 +11,8 @@
 //            asks (the agent node's Identity), one connection each — or OAuth as one person, who
 //            logs in once with a code (lib/user-auth.js).
 // The MCP Client holds what an agent gets from it: the approved tools (lib/tool-access.js), the
-// prefix, and the server's instructions with a text of its own (lib/server-instructions.js).
+// prefix, the server's instructions with a text of its own (lib/server-instructions.js), and whether
+// the agent gets the server's skills (lib/mcp-skills.js).
 
 const { localSource, withAccess, withClosedWorld } = require('../lib/tool-source');
 const { createAccess, statusText } = require('../lib/tool-access');
@@ -21,6 +22,20 @@ const { agentsWiredTo } = require('../lib/wiring');
 const { modeOf, combine } = require('../lib/server-instructions');
 
 const INSTRUCTIONS_WAIT_MS = 10000;
+const SKILLS_WAIT_MS = 10000;
+
+// The server's skills for the editor's list, never a reason for it to fail.
+async function skillsForEditor(served) {
+    if (!served || !served.skills) return {};
+    try {
+        const r = await served.skills.list(undefined, { refresh: true });
+        if (!r) return {};
+        return { skills: r.skills.map(e => ({ name: e.frontmatter.name, description: e.frontmatter.description, uri: e.uri,
+            files: e.resources.length })), skillProblems: r.problems };
+    } catch (e) {
+        return { skillProblems: ['The skills could not be listed: ' + e.message] };
+    }
+}
 
 // A node in this Node-RED that can list and call MCP tools in-process.
 function isProvider(n) {
@@ -237,6 +252,32 @@ module.exports = function (RED) {
             };
         }
 
+        // The skills the server offers (0.29.0), for a node that does not say no. Only the list: a
+        // skill is fetched when the model loads it. A server that cannot be reached, waits for a login
+        // or has no skills adds nothing, and the run waits at most SKILLS_WAIT_MS.
+        if (config.serverSkills !== false) {
+            node.agentServerSkills = async (signal, agentCtx) => {
+                let served;
+                try { served = conn(agentCtx).served; } catch { return null; }
+                if (!served || !served.skills) return null;
+                const offer = { server: { id: config.server, label: serverNode().label }, reader: served.skills };
+                let timer;
+                try {
+                    const r = await Promise.race([
+                        served.skills.list(signal),
+                        new Promise(resolve => { timer = setTimeout(() => resolve(null), SKILLS_WAIT_MS); })
+                    ]);
+                    return r ? Object.assign(offer, r) : null;
+                } catch (e) {
+                    // The tool list says it too when the server is gone or needs a login.
+                    if ((signal && signal.aborted) || e.code === 'login_required' || e.code === 'unauthorized' || !e.skillsDeclared) return null;
+                    return Object.assign(offer, { skills: null, problems: ['The skills could not be listed: ' + e.message] });
+                } finally {
+                    clearTimeout(timer);
+                }
+            };
+        }
+
         // For the status and the editor: the agents wired to this node, and the identity to list the
         // tools as when the server uses the agent's (the first wired agent that has one).
         const usedBy = () => {
@@ -252,6 +293,7 @@ module.exports = function (RED) {
             const c = editorConn();
             return c.served && typeof c.served.instructions === 'function' ? c.served.instructions() : '';
         };
+        node.serverSkillsInfo = async () => skillsForEditor(editorConn().served);
         // Every tool with whether it is approved, for the editor's list.
         node.listAllTools = async (opts) => {
             const tools = await editorConn().source.list(undefined, opts);
@@ -348,7 +390,7 @@ module.exports = function (RED) {
             const tools = await local.list();
             let instructions = '';
             try { instructions = await local.instructions(); } catch { /* shown as none */ }
-            res.json({ tools, instructions });
+            res.json(Object.assign({ tools, instructions }, await skillsForEditor(local)));
         } catch (e) {
             res.status(502).json({ error: e.message });
         }
@@ -364,7 +406,8 @@ module.exports = function (RED) {
             const tools = await n.listAllTools({ refresh: true });
             let instructions = '';
             try { instructions = typeof n.serverInstructionsText === 'function' ? await n.serverInstructionsText() : ''; } catch { /* shown as none */ }
-            res.json({ tools, instructions, auth: typeof n.authInfo === 'function' ? n.authInfo() : null });
+            const skills = typeof n.serverSkillsInfo === 'function' ? await n.serverSkillsInfo() : {};
+            res.json(Object.assign({ tools, instructions, auth: typeof n.authInfo === 'function' ? n.authInfo() : null }, skills));
         } catch (e) {
             res.status(502).json({ error: e.message });
         }
@@ -392,7 +435,8 @@ module.exports = function (RED) {
             const tools = await c.source.list(undefined, { refresh: true });
             let instructions = '';
             try { instructions = c.served && typeof c.served.instructions === 'function' ? await c.served.instructions() : ''; } catch { /* shown as none */ }
-            res.json({ tools, instructions, auth: c.auth && typeof c.auth.describe === 'function' ? c.auth.describe() : null });
+            const skills = await skillsForEditor(c.served);
+            res.json(Object.assign({ tools, instructions, auth: c.auth && typeof c.auth.describe === 'function' ? c.auth.describe() : null }, skills));
         } catch (e) {
             res.status(502).json({ error: e.message });
         }

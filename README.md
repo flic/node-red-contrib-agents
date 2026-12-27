@@ -306,6 +306,29 @@ adds nothing of its own. Neither does one that cannot be reached or waits for a 
 waits at most 10 s for it; the node's text still goes. A local server gives its text in-process
 (mcp-server 3.5 `getInstructions`). *Fetch tools* shows the server's text.
 
+**The server's skills (0.29.0).** An MCP server can also offer skills of its own, through the extension
+[`io.modelcontextprotocol/skills`](https://modelcontextprotocol.io/extensions/skills/overview): a
+procedure that belongs to its tools and is kept with them, for every client. The agent gets them beside
+the Skill nodes', unless the MCP Client says no (*Skills*, on by default, also for a node saved without
+the choice):
+- **Listed** in the prompt by name and description, with the server they come from. Only the list is
+  asked for before a run; the text is fetched when the model loads the skill with `load_skill`, and a
+  skill's other files when it asks for one.
+- **Checked:** each file against the size and SHA-256 digest the server listed, and the frontmatter
+  against the list's. A skill that changed since it was listed is looked up again, once; what still does
+  not match is not used. A skill without digests (`"dynamic"`) is left out, with a warning.
+- **Told apart:** a loaded skill says which server wrote it, and that this is not the user or the flow.
+  One that shares its name with another is offered as `name (server)`, with a warning, never instead of
+  it. A skill gives no tools or rights: `allowed-tools` is ignored, and *Confirm* holds.
+- **By URI:** a skill the server does not list, but names in its instructions or another skill, is
+  loaded with `server` and `uri`.
+
+The extension exists in protocol version 2026-07-28 only. A remote server is asked in that version,
+beside the session its tools use, for at most 10 s; one that does not know it has no skills, and is not
+asked again for an hour (*Fetch tools* asks at once). The list is kept as long as the tool list. A
+local server gives its skill in-process (mcp-server 4.3 `getSkills`). *Fetch tools* shows the skills
+the server has.
+
 **MCP servers and clients (0.18.0, 0.19.0).** An **MCP server** config node holds one server — in
 this Node-RED, or remote with its URL, credential and timeout — and the connections to it. An MCP
 Client keeps only what is its own: the approved tools, *always* and *confirm*, the prefix and the

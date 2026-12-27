@@ -40,6 +40,11 @@
             placeholder="Optional: more about how these tools are used — when to use which, what to avoid."></textarea>
     </div>
     <div class="form-row">
+        <label for="node-input-serverSkills"><i class="fa fa-graduation-cap"></i> Skills</label>
+        <input type="checkbox" id="node-input-serverSkills" style="width:auto; margin:0 6px 0 0; vertical-align:middle;">
+        <label for="node-input-serverSkills" style="width:auto; margin:0;">Offer the server's own skills to the agent</label>
+    </div>
+    <div class="form-row">
         <label for="ftb-agent-mcp-mode"><i class="fa fa-check-square-o"></i> Tools</label>
         <select id="ftb-agent-mcp-mode" style="width:70%">
             <option value="approved">approved ones only</option>
@@ -133,6 +138,16 @@
     </dl>
     <p>A server that cannot be reached, or waits for a login, adds none of its own, and the run waits
     at most 10 s for it; the text of this node still goes.</p>
+
+    <h3>Skills</h3>
+    <p>An MCP server can also offer skills of its own: instructions for one kind of task, through the MCP
+    extension <code>io.modelcontextprotocol/skills</code>. The agent's prompt lists each one's name and
+    description with the server it comes from, and the model fetches the text with
+    <code>load_skill</code> when a task needs it. On by default, also for a node saved before the choice
+    existed. <strong>Fetch tools</strong> shows the skills the server has.</p>
+    <p>The skill is text the server writes, which the agent follows, so leave this off for a server you do
+    not trust that far. A skill never gives the agent more tools, and <em>Confirm</em> holds for the
+    calls it leads to.</p>
 </script>
 
 <script type="text/html" data-template-name="ftb-agent-mcp-server">
@@ -411,7 +426,9 @@
             includeServerInstructions: { value: true },
             ownInstructions:           { value: '' },
             instructionsName:          { value: '' },
-            instructionsDescription:   { value: '' }
+            instructionsDescription:   { value: '' },
+            // 0.29.0: the server's own skills; a node saved without a value offers them.
+            serverSkills:              { value: true }
         },
         inputs: 1,
         outputs: 0,
@@ -436,6 +453,7 @@
             // A node saved before 0.19.0 has neither value: in the prompt, with the server's text.
             if (!node.serverInstructions) $('#node-input-serverInstructions').val('prompt');
             $('#ftb-agent-mcp-content').val(node.includeServerInstructions === false ? 'own' : 'both');
+            if (node.serverSkills === undefined) $('#node-input-serverSkills').prop('checked', true);
             const toggleInstr = () => {
                 const m = $('#node-input-serverInstructions').val();
                 $('.ftb-agent-mcp-instr').toggle(m !== 'off');
@@ -527,6 +545,16 @@
                 $.getJSON('ftb-agent-mcp-server/' + encodeURIComponent(server) + '/tools?client=' + encodeURIComponent(node.id)).done(function (data) {
                     render(data.tools || []);
                     const instr = String(data.instructions || '').trim();
+                    const skills = data.skills || [];
+                    const problems = data.skillProblems || [];
+                    if (skills.length || problems.length) {
+                        const list = $('<details style="margin-bottom:6px;">').prependTo('#ftb-agent-mcp-tools');
+                        $('<summary style="opacity:0.8; cursor:pointer;">').text('The server\'s skills (' + skills.length + ')'
+                            + (problems.length ? ', ' + problems.length + ' with a problem' : '')).appendTo(list);
+                        skills.forEach(s => $('<div style="margin:4px 0;">').append($('<code>').text(s.name),
+                            $('<div style="opacity:0.75;">').text(s.description)).attr('title', s.uri).appendTo(list));
+                        problems.forEach(p => $('<div style="margin:4px 0; color:var(--red-ui-text-color-error, #c33);">').text(p).appendTo(list));
+                    }
                     const box = $('<details style="margin-bottom:6px;">').prependTo('#ftb-agent-mcp-tools');
                     $('<summary style="opacity:0.8; cursor:pointer;">').text(instr
                         ? 'The server\'s instructions (' + instr.length + ' characters)' : 'The server gives no instructions').appendTo(box);

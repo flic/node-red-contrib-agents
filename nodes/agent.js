@@ -122,12 +122,14 @@ module.exports = function (RED) {
         // What the tools & skills output is wired to, now: tool sources, skills and knowledge (the
         // knowledge nodes' promises, read on every run).
         // MCP Clients that pass their server's instructions on (0.17.0) add a skill or a knowledge
-        // block; the nodes' own skills and knowledge come first when two share a name.
+        // block; the nodes' own skills and knowledge come first when two share a name. The skills the
+        // servers themselves offer (0.29.0) come beside them, under a name of their own.
         const wired = async (signal) => {
             const sources = [];
             const skills = [];
             const knowledge = [];
             const served = [];
+            const offered = [];
             // Who the tools are asked for: an MCP Client on a server that uses the agent's identity
             // connects as this agent's Identity (0.18.0).
             const agentCtx = { identity: config.identity || '', agent: name };
@@ -136,12 +138,13 @@ module.exports = function (RED) {
                 if (typeof n.agentSkill === 'function') skills.push(n.agentSkill());
                 if (typeof n.agentKnowledge === 'function') knowledge.push(n.agentKnowledge());
                 if (typeof n.agentServerInstructions === 'function') served.push(n.agentServerInstructions(signal, agentCtx));
+                if (typeof n.agentServerSkills === 'function') offered.push(n.agentServerSkills(signal, agentCtx));
             }
-            const [read, fromServer] = await Promise.all([Promise.all(knowledge), Promise.all(served)]);
+            const [read, fromServer, offers] = await Promise.all([Promise.all(knowledge), Promise.all(served), Promise.all(offered)]);
             const s = fromServers(fromServer);
-            const sk = collectSkills(skills.concat(s.skills));
+            const sk = collectSkills(skills.concat(s.skills), offers);
             const kn = collectKnowledge(read.concat(s.knowledge));
-            return { sources, skills: sk.skills, blocks: kn.blocks, warnings: [...s.warnings, ...sk.warnings, ...kn.warnings] };
+            return { sources, skills: sk.skills, skillServers: sk.servers, blocks: kn.blocks, warnings: [...s.warnings, ...sk.warnings, ...kn.warnings] };
         };
 
         if (!model) {
@@ -174,8 +177,8 @@ module.exports = function (RED) {
         // pending } where pending is set when the conversation has to answer the request.
         async function converse(c) {
             c.shown = new Set();
-            const { sources, skills, blocks, warnings: wiredWarnings } = await wired(c.signal);
-            const all = sources.concat(skills.length ? [skillSource(skills)] : [],
+            const { sources, skills, skillServers, blocks, warnings: wiredWarnings } = await wired(c.signal);
+            const all = sources.concat(skills.length || skillServers.size ? [skillSource(skills, skillServers)] : [],
                 c.role === 'orchestrator' ? [reportBackSource()] : []);
             const toolset = await buildToolset(all, c.signal, { reserved: [SEARCH_TOOL, READ_TOOL], ctx: c.toolCtx });
             toolset.warnings.unshift(...wiredWarnings);
@@ -199,7 +202,7 @@ module.exports = function (RED) {
                 prefixTime: config.prefixTime !== false
             }) + knowledgePrompt(blocks)
                 + (context && !/\{\{\s*context\s*\}\}/.test(instructions) ? '\n\n' + context : '')
-                + skillsPrompt(skills) + (c.role === 'orchestrator' ? ownedPrompt(c.msg.dispatch.from) : '')
+                + skillsPrompt(skills, skillServers) + (c.role === 'orchestrator' ? ownedPrompt(c.msg.dispatch.from) : '')
                 + (searchActive ? toolSearchPrompt(toolset, toolSearchNames) : '')
                 + (toolset.unavailable.length ? '\n\n' + toolset.unavailable.join('\n') : '');
 

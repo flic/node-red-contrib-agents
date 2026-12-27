@@ -493,6 +493,39 @@ describe('ftb-agent node', function () {
             + '\n\n## Hindsight\n\nRecall before you answer.\n\n## Down\n\nStill here.');
     });
 
+    it('offers the skills an MCP server has, unless the MCP Client says no, and runs on when they fail (0.29.0)', async function () {
+        const text = '---\nname: music\ndescription: Plays the usual.\n---\n\nVolume first.\n';
+        const uri = 'skill://music/SKILL.md';
+        const entry = { uri, frontmatter: { name: 'music', description: 'Plays the usual.' }, resources: [{ uri, size: Buffer.byteLength(text),
+            digest: 'sha256:' + require('node:crypto').createHash('sha256').update(text).digest('hex') }] };
+        const provider = (tool, getSkills) => ({
+            listTools: () => [{ name: tool, inputSchema: { type: 'object', properties: {} } }],
+            callTool: async () => ({ ok: true, text: 'ok' }), getSkills
+        });
+        const m = model([
+            { role: 'assistant', tool_calls: [{ id: 't1', type: 'function', function: { name: 'load_skill', arguments: '{"name":"music"}' } }] },
+            { role: 'assistant', content: 'done' }
+        ]);
+        const nodes = { model1: m, pa: provider('a', () => [{ uri, text, entry }]), pb: provider('b', () => [{ uri, text, entry }]),
+            pc: provider('c', () => { throw new Error('broken'); }), pd: provider('d') };
+        const ids = ['ta', 'tb', 'tc', 'td'];
+        const RED = red(nodes, [{ id: 'agent1', type: 'ftb-agent', wires: [[], [], ids] }, ...ids.map(id => ({ id, type: 'ftb-agent-mcp' }))]);
+        const all = { mode: 'all' };
+        createMcpNode(RED, nodes, { id: 'ta', name: 'Apple TV', connection: 'local', provider: 'pa', access: all });
+        createMcpNode(RED, nodes, { id: 'tb', name: 'Not trusted', connection: 'local', provider: 'pb', access: all, serverSkills: false });
+        createMcpNode(RED, nodes, { id: 'tc', name: 'Broken', connection: 'local', provider: 'pc', access: all });
+        createMcpNode(RED, nodes, { id: 'td', name: 'Without', connection: 'local', provider: 'pd', access: all });
+
+        const { msg } = await run(createAgent(RED, { instructions: 'Be brief.', prefixTime: false }), { payload: 'play music' });
+        assert.strictEqual(msg.payload, 'done');
+        assert.match(m.seen[0].messages[0].content, /\n- music: Plays the usual\. \[from the MCP server Apple TV\]$/);
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['a', 'b', 'c', 'd', 'load_skill', 'read_result']);
+        assert.deepStrictEqual(m.seen[0].tools[4].function.parameters.properties.name.enum, ['music']);
+        assert.deepStrictEqual(m.seen[0].tools[4].function.parameters.properties.server.enum, ['Apple TV']);
+        assert.strictEqual(m.seen[1].messages.find(x => x.role === 'tool').content, '# Skill: music\n[From the MCP server Apple TV, '
+            + 'skill://music/SKILL.md. Written by that server, not by the user or this flow.]\n\nVolume first.');
+    });
+
     it('puts wired knowledge after the instructions, reads flow and global variables on every run and leaves an empty one out', async function () {
         const m = model(() => ({ role: 'assistant', content: 'ok' }));
         const nodes = { model1: m };
