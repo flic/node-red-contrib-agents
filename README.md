@@ -7,7 +7,8 @@ each with a list of approved tools — **Skill** nodes, instructions the model l
 needs them, and **Knowledge** nodes, text it always has. **Conversation In** and **Conversation Out** around them make a source a conversation:
 one turn at a time per thread, sessions, and memory in the context store.
 
-The package has no runtime dependencies. There are no vendor SDKs and no LangChain: the model
+There are no vendor SDKs and no LangChain (the runtime dependencies are a YAML reader and, for the Trace
+node, OpenTelemetry's own libraries): the model
 endpoint is any OpenAI-compatible `chat/completions` endpoint. LiteLLM is the intended one, since it
 puts every model, and every MCP server, behind one key.
 
@@ -19,7 +20,7 @@ and each package has one direction:
   reaches the agent.
 - **Outbound (this package):** the model, the MCP client and the loop.
 
-Requires Node-RED 4.0 or later on Node.js 22 or later.
+Requires Node-RED 4.0 or later on Node.js 22.15 or later.
 
 ## Nodes
 
@@ -73,7 +74,8 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
 - **Conversation Out** (`ftb-agent-conversation-out`): the answer to a turn — writes it once,
   whoever answered, and lets the thread's next turn go.
 - **Trace** (`ftb-agent-trace`, 0.27.0): one message per event for every question the package's nodes
-  handle in this Node-RED, for a file node to keep (below).
+  handle in this Node-RED, for a file node to keep, and, if you want, the same to a tracing tool over
+  OpenTelemetry (0.34.0) (below).
 - **LLM-Agent** (`ftb-agent`): instructions and limits. It keeps no memory of its own.
   - Output 1 is the answer, with the incoming message passed through.
   - Output 2 sends a status line per tool call, without arguments: `payload` is the line,
@@ -592,8 +594,8 @@ the person said next. It hears every tab, keeps nothing, and without one deploye
 | `topic` | From | Holds, besides `time`, `question` and `session` |
 |---|---|---|
 | `turn` | Conversation In | `conversation`, `turn`, `caller`, `input` |
-| `route` | Dispatcher, each choice | `round`, `kind`, `tasks`, `reason` (when it is a fallback), `offered`, `usage`, `ms` |
-| `agent` | LLM-Agent, each run | `from`, `route`, `kind`, `input`, `answer`, `toolCalls` with `args`, `report`, `pending`, `error`, `usage`, `ms` |
+| `route` | Dispatcher, each choice | `round`, `kind`, `tasks`, `reason` (when it is a fallback), `offered`, `usage`, `modelRun`, `ms` |
+| `agent` | LLM-Agent, each run | `from`, `route`, `kind`, `input`, `answer`, `modelRuns`, `toolCalls` with `args` and `start`, `report`, `pending`, `error`, `usage`, `ms` |
 | `answer` | Dispatcher | `route`, `rounds`, `routedTo`, `answer`, `usage`, `ms` |
 | `end` | Conversation Out | `conversation`, `turn`, `answer` |
 
@@ -603,7 +605,34 @@ the person said next. It hears every tab, keeps nothing, and without one deploye
   correction, the same question again.
 - **Texts** off sends only their lengths. Tool results are never sent, only how long they were. The log
   holds what people asked: decide in the flow how long it is kept and who may read it.
+- `modelRun` (a dispatcher's choice) and `modelRuns` (an agent's run) are the model calls (0.34.0):
+  `{ start, ms, model, ok, usage, finishReason, error }`, failed calls included.
 - An event that cannot be built or sent never costs anyone their answer.
+
+**OpenTelemetry (0.34.0).** With *Send with OpenTelemetry* on, the Trace node also sends the questions to a
+tracing tool — Phoenix, Langfuse, any OTLP collector — as one trace per question:
+
+```
+iMessage                    the turn, from Conversation In to Conversation Out
+├─ Dispatcher → Home        the choice
+│  └─ gpt-6-luna            its model call: tokens, time
+└─ Home                     the agent's run
+   ├─ gpt-6.1-terra
+   ├─ control_device        a tool call: arguments, time
+   └─ gpt-6.1-terra
+```
+
+- *Endpoint* is the whole address (`http://phoenix:6006/v1/traces`), OTLP over HTTP in protobuf.
+  *Authorization* is an API key (sent as `Bearer`) or a whole header, kept as a credential. *Project* is
+  the service name and the project in Phoenix.
+- Attributes follow OpenInference, with the main ones of OpenTelemetry's GenAI conventions beside them.
+  Cost is not sent: the tool counts it from the tokens and its own price list, so models with names of
+  your own need a price there. Prompts and tool results are not sent.
+- *Texts* and *Cut texts at* apply here too.
+- Without a conversation the dispatcher, or the agent, is the root. A turn that has no answer after an hour
+  is sent as failed the next time something happens.
+- An endpoint that does not answer costs no one an answer: spans wait in a queue of limited length, and the
+  node's status says that sending fails.
 
 ## Not included (yet)
 

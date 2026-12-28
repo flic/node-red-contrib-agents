@@ -6,6 +6,9 @@
 // The texts (questions, answers, tasks, tool arguments) are what the trace is for, but they are also what
 // people wrote: with Texts off only their lengths go out. Tool results are never in the trace, only how
 // long they were, and neither is anything from a node's credentials.
+//
+// With an endpoint (0.34.0) the same events also go out as OpenTelemetry spans, a tree per question
+// (lib/spans.js, lib/otel.js). It is a setting and not an output: spans are sent in batches, in protobuf.
 
 const trace = require('../lib/trace');
 
@@ -48,14 +51,40 @@ module.exports = function (RED) {
         const texts = config.texts !== false;
         const max = config.maxChars === '' || config.maxChars === undefined ? 4000 : Number(config.maxChars) || 0;
         let told = 0;
+        let sender = null;
+        let trouble = null;
+        const show = () => node.status(trouble ? { fill: 'yellow', shape: 'ring', text: 'OpenTelemetry: ' + trouble.slice(0, 60) }
+            : { fill: 'green', shape: 'dot', text: told + ' events' });
+        const url = config.otel ? String(config.otelUrl || '').trim() : '';
+        if (config.otel && !url) node.warn('OpenTelemetry is on but has no endpoint; nothing is sent to it.');
+        if (url) {
+            try {
+                sender = require('../lib/otel').createSender({ url, project: config.otelProject,
+                    authorization: node.credentials && node.credentials.otelAuthorization,
+                    // Said once when it stops working and once when it works again, not for every batch.
+                    onResult: r => {
+                        if (r.error && !trouble) node.warn('OpenTelemetry could not send to ' + url + ': ' + r.error);
+                        if (!r.error && trouble) node.log('OpenTelemetry sends again to ' + url);
+                        if ((r.error || null) === trouble) return;
+                        trouble = r.error || null;
+                        show();
+                    } });
+            } catch (e) { node.error('OpenTelemetry could not start: ' + e.message); }
+        }
         const off = trace.listen(event => {
             const payload = shape(event, texts, max);
             told++;
-            node.status({ fill: 'green', shape: 'dot', text: told + ' events' });
+            show();
+            if (sender) sender.send(payload);
             node.send({ topic: event.type, payload, correlationId: event.question });
         });
-        node.on('close', off);
+        node.on('close', function (done) {
+            off();
+            const end = typeof done === 'function' ? done : () => {};
+            if (sender) sender.close().then(end, end);
+            else end();
+        });
     }
 
-    RED.nodes.registerType('ftb-agent-trace', Trace);
+    RED.nodes.registerType('ftb-agent-trace', Trace, { credentials: { otelAuthorization: { type: 'password' } } });
 };

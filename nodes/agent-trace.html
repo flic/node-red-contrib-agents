@@ -12,6 +12,25 @@
         <label for="node-input-maxChars"><i class="fa fa-scissors"></i> Cut texts at</label>
         <input type="text" id="node-input-maxChars" style="width:90px"> characters
     </div>
+    <div class="form-row">
+        <label><i class="fa fa-paper-plane-o"></i> Telemetry</label>
+        <input type="checkbox" id="node-input-otel" style="display:inline-block; width:auto; vertical-align:top;">
+        <label for="node-input-otel" style="width:auto;">Send with OpenTelemetry</label>
+    </div>
+    <div id="ftb-trace-otel">
+        <div class="form-row">
+            <label for="node-input-otelUrl"><i class="fa fa-globe"></i> Endpoint</label>
+            <input type="text" id="node-input-otelUrl" placeholder="http://phoenix:6006/v1/traces">
+        </div>
+        <div class="form-row">
+            <label for="node-input-otelAuthorization"><i class="fa fa-key"></i> Authorization</label>
+            <input type="password" id="node-input-otelAuthorization" placeholder="API key, or a whole header">
+        </div>
+        <div class="form-row">
+            <label for="node-input-otelProject"><i class="fa fa-folder-o"></i> Project</label>
+            <input type="text" id="node-input-otelProject" placeholder="node-red">
+        </div>
+    </div>
 </script>
 
 <script type="text/html" data-help-name="ftb-agent-trace">
@@ -35,6 +54,22 @@
     <p>With <strong>Questions, answers and tool arguments</strong> off, only their lengths are sent. Tool
     results are never sent, only how long they were. The rest is for you to decide in the flow: how long the
     log is kept, and who may read it — it holds what people asked.</p>
+    <h3>OpenTelemetry</h3>
+    <p>With <strong>Send with OpenTelemetry</strong> on, the same questions also go to a tracing tool such as
+    Phoenix or Langfuse, or to a collector: one trace per question, with the dispatcher's choices, the agents'
+    runs, and every model and tool call with its time and tokens. The output is unchanged.</p>
+    <dl class="message-properties">
+        <dt>Endpoint</dt>
+        <dd>The whole address for traces, OTLP over HTTP (protobuf). It usually ends with <code>/v1/traces</code>.</dd>
+        <dt>Authorization</dt>
+        <dd>An API key alone is sent as <code>Bearer</code>; a whole header, such as <code>Basic …</code>, as it
+        is. Kept with Node-RED's credentials.</dd>
+        <dt>Project</dt>
+        <dd>What the questions are filed under: the service name, and the project in Phoenix.</dd>
+    </dl>
+    <p>The two settings above apply here too: what is not told, or is cut, is not sent. Spans are sent in
+    batches every other second. If the endpoint does not answer, the node says so and the agents work as
+    before; what did not fit in the queue is lost there, but not from the output.</p>
 </script>
 
 <script type="text/javascript">
@@ -45,12 +80,26 @@
         defaults: {
             name: { value: '' },
             texts: { value: true },
-            maxChars: { value: '4000', validate: v => v === undefined || v === '' || /^\d+$/.test(v) }
+            maxChars: { value: '4000', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
+            otel: { value: false },
+            otelUrl: { value: '', validate: function (v) {
+                const on = $('#node-input-otel').length ? $('#node-input-otel').is(':checked') : this.otel;
+                return !on || /^(https?:\/\/\S+|\$\{\S+\})$/.test(String(v || '').trim());
+            } },
+            otelProject: { value: '' }
         },
+        credentials: { otelAuthorization: { type: 'password' } },
         inputs: 0,
         outputs: 1,
         outputLabels: ['one message per event'],
         icon: 'font-awesome/fa-list-ol',
-        label: function () { return this.name || 'Trace'; }
+        label: function () { return this.name || 'Trace'; },
+        oneditprepare: function () {
+            $('#node-input-otel').on('change', function () {
+                $('#ftb-trace-otel').toggle(this.checked);
+                $('#node-input-otelUrl').trigger('change');
+            });
+            $('#ftb-trace-otel').toggle(!!this.otel);
+        }
     });
 </script>

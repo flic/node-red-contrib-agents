@@ -8,7 +8,7 @@ const trace = require('../lib/trace');
 const NODE = path.join(__dirname, '..', 'nodes', 'agent-trace.js');
 function traceNode(config) {
     const types = {};
-    const RED = { nodes: { createNode(n, c) { n.id = c.id; n.status = s => { n._status = s; }; n.send = m => n.emit('sent', m); },
+    const RED = { nodes: { createNode(n, c) { n.id = c.id; n.status = s => { n._status = s; }; n.send = m => n.emit('sent', m); n.warned = []; n.warn = t => n.warned.push(t); n.log = () => {}; n.error = n.warn; },
         registerType: (t, f) => { types[t] = f; } } };
     delete require.cache[require.resolve(NODE)];
     require(NODE)(RED);
@@ -76,5 +76,33 @@ describe('ftb-agent-trace node', function () {
         stop(node);
         assert.strictEqual(got[0].payload.input, 'x'.repeat(10) + '… (50 characters)');
         assert.match(got[0].payload.toolCalls[0].args, /^\{"big":"yy… \(\d+ characters\)$/);
+    });
+
+    it('sends to OpenTelemetry too when told to, without the texts it leaves out, and says when it cannot', async function () {
+        const http = require('node:http');
+        const bodies = [];
+        let status = 200;
+        const server = http.createServer((req, res) => {
+            const parts = [];
+            req.on('data', c => parts.push(c)).on('end', () => { bodies.push(Buffer.concat(parts).toString('latin1')); res.statusCode = status; res.end(); });
+        });
+        await new Promise(r => server.listen(0, '127.0.0.1', r));
+        const otelUrl = 'http://127.0.0.1:' + server.address().port + '/v1/traces';
+        const event = () => ({ question: 'c1', agent: 'Solo', input: 'secret', answer: 'secret', ms: 5 });
+        const one = async () => {
+            const { node, got } = traceNode({ texts: false, otel: true, otelUrl });
+            trace.emit('agent', event);
+            await new Promise(r => node.emit('close', r));
+            return { node, got };
+        };
+        const ok = await one();
+        status = 400;
+        const bad = await one();
+        server.closeAllConnections(); server.close();
+        assert.strictEqual(ok.got.length, 1);
+        assert.ok(bodies[0].includes('Solo') && !bodies[0].includes('secret'));
+        assert.deepStrictEqual(ok.node.warned, []);
+        assert.match(bad.node.warned[0], /could not send/);
+        assert.match(bad.node._status.text, /^OpenTelemetry: /);
     });
 });

@@ -230,7 +230,7 @@ module.exports = function (RED) {
             let resume = c.resume;
             for (;;) {
                 const result = await chain.run(c.outer.concat(node.id), () => runAgent({
-                    chat: args => model.chat(args),
+                    chat: args => trace.timed(model.model, () => model.chat(args), r => c.runs.push(r)),
                     toolset,
                     system,
                     history: c.history,
@@ -359,11 +359,12 @@ module.exports = function (RED) {
             const asked = msg.conversation && typeof msg.conversation === 'object' ? msg.conversation : {};
             // For the trace: the run as it went, told once however it ends.
             const made = [];
+            const runs = [];
             let question = '';
             const d = msg.dispatch && typeof msg.dispatch === 'object' ? msg.dispatch : {};
             const tell = extra => trace.emit('agent', () => ({ question: correlationId, session: conversationId, agent: name,
                 model: model && model.model, caller: toolCtx.caller, from: d.from, route: d.route, kind: d.kind, round: d.round,
-                input: question, toolCalls: made, ms: Date.now() - started, ...extra }));
+                input: question, modelRuns: runs, toolCalls: made, ms: Date.now() - started, ...extra }));
             const toolCtx = { claims, correlationId, caller: whoAsks(asked.caller, claims) };
             // Logins the tools found missing (lib/logins.js), one line each at the end of the answer.
             // An orchestrator's task leaves them for the agent that sums up (the same correlation id).
@@ -415,7 +416,7 @@ module.exports = function (RED) {
 
                 const { result, toolset, searchActive, pending } = await converse({
                     msg, send, input, history, claims, correlationId, conversationId, canPause, role, outer,
-                    resume, signal: ctrl.signal, timer, loadedTools, toolCtx, made
+                    resume, signal: ctrl.signal, timer, loadedTools, toolCtx, made, runs
                 });
 
                 const info = {

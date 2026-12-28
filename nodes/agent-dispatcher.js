@@ -190,7 +190,7 @@ module.exports = function (RED) {
         const chose = (q, from, kind, tasks, reason, usage) => trace.emit('route', () => ({ question: q.correlationId,
             session: q.conv ? q.conv.id : undefined, dispatcher: name, model: model && model.model, mode, round: q.round, input: q.input, kind,
             tasks: tasks.map(t => ({ route: t.route.name, ...(t.task ? { task: t.task } : {}) })), reason,
-            offered: (routing.taskRoutes || routing.offered).map(r => r.name), usage, ms: Date.now() - from }));
+            offered: (routing.taskRoutes || routing.offered).map(r => r.name), usage, modelRun: q.run, ms: Date.now() - from }));
 
         // A model call of this question, with the dispatcher's time limit, aborted when the question ends.
         async function chat(q, args) {
@@ -199,10 +199,10 @@ module.exports = function (RED) {
             q.ctrl.signal.addEventListener('abort', onEnd, { once: true });
             const timer = setTimeout(() => ctrl.abort(new Error('The dispatcher timed out after ' + timeoutMs / 1000 + ' s')), timeoutMs);
             try {
-                const res = await model.chat(Object.assign({ toolChoice: 'required', user: q.asking,
+                const res = await trace.timed(model.model, () => model.chat(Object.assign({ toolChoice: 'required', user: q.asking,
                     metadata: { agent: name, correlation_id: String(q.correlationId || ''),
                         ...(q.claims && q.claims.client_id ? { client: String(q.claims.client_id) } : {}) },
-                    signal: ctrl.signal }, args));
+                    signal: ctrl.signal }, args)), r => { q.run = r; });
                 totalUsage(q, res.usage);
                 return res;
             } catch (e) {
@@ -238,6 +238,7 @@ module.exports = function (RED) {
 
         async function coordinate(q) {
             const from = Date.now();
+            q.run = undefined;
             try {
                 const res = await chat(q, {
                     messages: [{ role: 'system', content: systemFor(q, coordinatorPrompt()) },

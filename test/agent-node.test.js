@@ -1628,6 +1628,11 @@ describe('the trace of a question', function () {
         assert.deepStrictEqual([route.kind, route.round, route.tasks, route.offered], ['handoff', 1, [{ route: 'Docker' }], ['Docker', 'Node-RED', 'generalist']]);
         assert.deepStrictEqual([agent.from, agent.route, agent.kind, agent.answer], ['Bob', 'Docker', 'question', 'Caddy is up.']);
         assert.deepStrictEqual(agent.toolCalls.map(t => [t.tool, t.ok, t.args]), [['read_result', false, { id: 'r7' }]]);
+        // Every model call and tool call by itself, with when it began.
+        assert.deepStrictEqual([route.modelRun.ok, agent.modelRuns.map(r => r.ok)], [true, [true, true]]);
+        for (const r of [route.modelRun, ...agent.modelRuns, ...agent.toolCalls]) {
+            assert.ok(Date.parse(r.start) >= Date.parse(turn.time) - 5 && r.ms >= 0, JSON.stringify(r));
+        }
         assert.deepStrictEqual([answer.route, answer.answer, end.answer], ['Docker', 'Caddy is up.', 'Caddy is up.']);
     });
 
@@ -1644,6 +1649,7 @@ describe('the trace of a question', function () {
         } finally { off(); }
         assert.deepStrictEqual(events.map(e => [e.type, e.question, e.error || e.reason]), [['agent', 'c9', 'fetch failed'], ['route', 'c10', 'fetch failed']]);
         assert.deepStrictEqual(events[0].toolCalls, []);
+        assert.deepStrictEqual([events[0].modelRuns.map(r => [r.model, r.ok, r.error]), events[1].modelRun.error], [[['m', false, 'fetch failed']], 'fetch failed']);
         assert.deepStrictEqual(events[1].tasks, [{ route: 'generalist' }]);
     });
 });
