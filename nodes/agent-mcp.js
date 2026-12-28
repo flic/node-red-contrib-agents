@@ -1,6 +1,7 @@
 'use strict';
-// MCP Client: the tools of one MCP server, offered to the agents wired to it. Messages that reach
-// the input are ignored; the wire from an agent is the configuration (lib/wiring.js).
+// MCP Client: the tools of one MCP server, offered to the agents that have chosen this node
+// (lib/resources.js). Its output tells what happens: the server's state, new tools and the calls
+// (0.30.0, lib/client-events.js). The status shows for a moment which agent calls what.
 //
 // The server is an MCP server config node (0.18.0; required since 0.19.0), which holds the
 // connection and the code that keeps it alive:
@@ -18,7 +19,9 @@ const { localSource, withAccess, withClosedWorld } = require('../lib/tool-source
 const { createAccess, statusText } = require('../lib/tool-access');
 const { createTokenStore } = require('../lib/token-store');
 const { createRemoteConnection, parseHeaders } = require('../lib/remote-connection');
-const { agentsWiredTo } = require('../lib/wiring');
+const { agentsUsing } = require('../lib/resources');
+const { createUse } = require('../lib/node-use');
+const { createEvents, watched } = require('../lib/client-events');
 const { modeOf, combine } = require('../lib/server-instructions');
 
 const INSTRUCTIONS_WAIT_MS = 10000;
@@ -182,13 +185,15 @@ module.exports = function (RED) {
         RED.nodes.createNode(this, config);
         const node = this;
         const access = createAccess(config.access);
+        const use = createUse(node);
+        const events = createEvents(m => node.send(m), node.id);
         // Before 0.19.0 an MCP Client could hold a connection of its own; such a node now says so.
         const error = config.server ? null
             : new Error(config.connection === 'local' || config.connection === 'remote' || config.url || config.provider
                 ? 'Choose an MCP server node: the connection moved there in 0.19.0' : 'No MCP server node chosen');
         if (error) {
             node.error('MCP Client "' + (config.name || node.id) + '": ' + error.message);
-            node.status({ fill: 'red', shape: 'ring', text: 'no MCP server node' });
+            use.show({ fill: 'red', shape: 'ring', text: 'no MCP server node' });
         }
 
         const serverNode = () => {
@@ -213,7 +218,7 @@ module.exports = function (RED) {
         const prefix = String(config.toolPrefix || '').trim();
         node.agentToolSource = (agentCtx) => {
             let offered;
-            try { offered = withAccess(conn(agentCtx).source, access); } catch (e) { offered = unavailable(e); }
+            try { offered = withAccess(watched(conn(agentCtx).source, observer(agentCtx)), access); } catch (e) { offered = unavailable(e); }
             return Object.assign({}, offered, prefix ? { prefix } : {});
         };
 
@@ -278,15 +283,15 @@ module.exports = function (RED) {
             };
         }
 
-        // For the status and the editor: the agents wired to this node, and the identity to list the
-        // tools as when the server uses the agent's (the first wired agent that has one).
+        // For the status and the editor: the agents that have chosen this node, and the identity to list
+        // the tools as when the server uses the agent's (the first of them that has one).
         const usedBy = () => {
-            const agents = agentsWiredTo(RED, node);
+            const agents = agentsUsing(RED, node);
             const withId = agents.find(a => a.identity);
             return { agents, identity: withId ? withId.identity : '', agent: withId ? (withId.name || withId.id) : '' };
         };
         const editorConn = () => conn(usedBy());
-        node.wiredIdentity = () => usedBy().identity;
+        node.agentIdentity = () => usedBy().identity;
 
         // The instructions as the server gives them, for the editor.
         node.serverInstructionsText = async () => {
@@ -306,10 +311,40 @@ module.exports = function (RED) {
             return c.auth ? c.auth.describe() : null;
         };
 
+        // What the lists and calls of an agent (or the node's own list) say: to the status and the output.
+        const serverOf = () => { try { return serverNode(); } catch { return {}; } };
+        const identityOf = agentCtx => (serverOf().needsAgentIdentity && agentCtx && agentCtx.identity) || '';
+        const about = agentCtx => ({ client: label(), server: serverOf().label || '', ...(agentCtx && agentCtx.agent ? { agent: agentCtx.agent } : {}) });
+        const listed = (tools, agentCtx) => {
+            const s = access.summarize(tools);
+            use.show({ fill: s.unreviewed.length ? 'yellow' : 'green', shape: 'dot', text: statusText(s) });
+            events.server(identityOf(agentCtx), 'ok', about(agentCtx));
+            events.tools(identityOf(agentCtx), s.unreviewed, about());
+        };
+        const failed = (e, agentCtx) => {
+            if (e && e.code === 'login_required') {
+                let c = null;
+                try { c = conn(agentCtx); } catch { /* the state is told without the person */ }
+                return showLogin(c && c.login ? c.login.status() : { state: 'login' }, (c && c.person) || '', agentCtx);
+            }
+            const reason = String((e && e.message) || e);
+            use.show({ fill: 'red', shape: 'ring', text: reason.slice(0, 40) });
+            events.server(identityOf(agentCtx), 'error', { ...about(agentCtx), reason });
+        };
+        const observer = agentCtx => ({
+            listed: tools => listed(tools, agentCtx),
+            failed: e => failed(e, agentCtx),
+            begin: tool => use.begin(((agentCtx && agentCtx.agent) || 'agent') + ': ' + tool),
+            called: (c, ctx) => events.call({ ...about(agentCtx), ...(ctx && ctx.caller ? { caller: ctx.caller } : {}), ...c }, ctx && ctx.correlationId)
+        });
+
         // The server's person's login, waiting or missing; once made, the tools are listed again.
-        function showLogin(s, person) {
-            if (s.state === 'pending') node.status({ fill: 'yellow', shape: 'ring', text: 'waiting for ' + person + ' to log in' });
-            else if (s.state === 'login') node.status({ fill: 'red', shape: 'ring', text: 'login needed: ' + person });
+        function showLogin(s, person, agentCtx) {
+            if (s.state === 'pending' || s.state === 'login') {
+                events.server(identityOf(agentCtx), 'login', { ...about(agentCtx), ...(person ? { person } : {}), ...(s.error ? { reason: s.error } : {}) });
+            }
+            if (s.state === 'pending') use.show({ fill: 'yellow', shape: 'ring', text: 'waiting for ' + person + ' to log in' });
+            else if (s.state === 'login') use.show({ fill: 'red', shape: 'ring', text: 'login needed: ' + person });
             else refreshStatus();
             if (s.state === 'login' && s.error) node.warn('Login for ' + person + ': ' + s.error);
         }
@@ -324,37 +359,30 @@ module.exports = function (RED) {
         // The status says how many tools the agent gets and whether new ones wait for approval.
         // Asked once the flows have started: providers in this Node-RED register their tools as
         // their own nodes start, which may be after this one. On a server that uses the agent's
-        // identity, the tools are listed as the first wired agent, and an agent without an identity
+        // identity, the tools are listed as the first agent that uses it, and an agent without an identity
         // is named.
         const refreshStatus = async () => {
             if (error) return;
-            let c;
+            let u;
             try {
+                u = usedBy();
                 if (serverNode().needsAgentIdentity) {
-                    const u = usedBy();
                     const missing = u.agents.filter(a => !a.identity).map(a => a.name || a.id);
-                    if (missing.length) return node.status({ fill: 'red', shape: 'ring', text: 'no identity: ' + missing.join(', ') });
-                    if (!u.identity) return node.status({ fill: 'grey', shape: 'ring', text: 'wired to no agent' });
+                    if (missing.length) return use.show({ fill: 'red', shape: 'ring', text: 'no identity: ' + missing.join(', ') });
+                    if (!u.identity) return use.show({ fill: 'grey', shape: 'ring', text: 'used by no agent' });
                 }
-                c = editorConn();
-                const tools = await c.source.list(undefined, { refresh: true });
-                const s = access.summarize(tools);
-                node.status({ fill: s.unreviewed.length ? 'yellow' : 'green', shape: 'dot', text: statusText(s) });
+                listed(await conn(u).source.list(undefined, { refresh: true }), { identity: u.identity });
             } catch (e) {
-                if (e && e.code === 'login_required') {
-                    return showLogin(c && c.login ? c.login.status() : { state: 'login' }, (c && c.person) || '');
-                }
-                node.status({ fill: 'red', shape: 'ring', text: String(e.message).slice(0, 40) });
+                failed(e, { identity: u ? u.identity : '' });
             }
         };
         const onStarted = () => { refreshStatus(); };
         onFlowsStarted(onStarted);
 
-        node.on('input', (msg, send, done) => done());
-
         node.on('close', function (done) {
             offFlowsStarted(onStarted);
             if (offLogin) offLogin();
+            use.close();
             done();
         });
     }
@@ -415,7 +443,7 @@ module.exports = function (RED) {
 
     // A deployed MCP server's tools, for the MCP Client's editor before (or after) the client is
     // deployed. On a server that uses the identity of the agent that asks, the identity is the one of
-    // the first agent wired to the deployed client (?client=id).
+    // the first agent that uses the deployed client (?client=id).
     RED.httpAdmin.get('/ftb-agent-mcp-server/:id/tools', RED.auth.needsPermission('flows.read'), async function (req, res) {
         const s = RED.nodes.getNode(req.params.id);
         if (!s || typeof s.connectionFor !== 'function') {
@@ -424,10 +452,10 @@ module.exports = function (RED) {
         let identity = '';
         if (s.needsAgentIdentity) {
             const client = req.query.client ? RED.nodes.getNode(String(req.query.client)) : null;
-            identity = client && typeof client.wiredIdentity === 'function' ? client.wiredIdentity() : '';
+            identity = client && typeof client.agentIdentity === 'function' ? client.agentIdentity() : '';
             if (!identity) {
-                return res.status(409).json({ error: s.label + ' uses the identity of the agent that asks: wire this MCP Client '
-                    + 'to an agent with an Identity and deploy, then fetch again.' });
+                return res.status(409).json({ error: s.label + ' uses the identity of the agent that asks: choose this MCP Client '
+                    + 'in an agent with an Identity and deploy, then fetch again.' });
             }
         }
         try {

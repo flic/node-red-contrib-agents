@@ -114,7 +114,10 @@ function createAgent(RED, config) {
     delete require.cache[require.resolve(AGENT)];
     require(AGENT)(RED);
     const node = new EventEmitter();
-    RED.types['ftb-agent'].call(node, Object.assign({ id: 'agent1', name: 'test', model: 'model1' }, config));
+    const cfg = Object.assign({ id: 'agent1', name: 'test', model: 'model1' }, config);
+    // What the deployed configuration says it has chosen, unless the test says otherwise.
+    RED.nodes.eachNode(c => { if (c.id === cfg.id && c.tools && !cfg.tools) cfg.tools = c.tools; });
+    RED.types['ftb-agent'].call(node, cfg);
     RED.nodes.getNode = (orig => id => id === node.id ? node : orig(id))(RED.nodes.getNode);
     return node;
 }
@@ -262,7 +265,7 @@ describe('ftb-agent node', function () {
         const RED = red(nodes, [
             { id: 'srv', type: 'ftb-mcp-server' },
             { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] }
+            { id: 'agent1', type: 'ftb-agent', tools: ['tools1'] }
         ]);
         createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv',
             access: { mode: 'approved', allow: ['sl_departures'], known: ['sl_departures', 'secret'] } });
@@ -294,7 +297,7 @@ describe('ftb-agent node', function () {
         const RED = red(nodes, [
             { id: 'srv', type: 'ftb-mcp-server' },
             { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] }
+            { id: 'agent1', type: 'ftb-agent', tools: ['tools1'] }
         ]);
         createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', access: { mode: 'all' } });
         const node = createAgent(RED, { instructions: 'You help {{user}}.', prefixTime: false });
@@ -324,7 +327,7 @@ describe('ftb-agent node', function () {
         const RED = red(nodes, [
             { id: 'srv', type: 'ftb-mcp-server' },
             { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] }
+            { id: 'agent1', type: 'ftb-agent', tools: ['tools1'] }
         ]);
         createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', access: { mode: 'all' } });
         const { msg, progress } = await run(createAgent(RED, {}), { payload: 'vad spelas?', spectrum: { spaceId: 'sp1', person: 'fredrik' },
@@ -354,7 +357,7 @@ describe('ftb-agent node', function () {
         const RED = red(nodes, [
             { id: 'srv', type: 'ftb-mcp-server' },
             { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] }
+            { id: 'agent1', type: 'ftb-agent', tools: ['tools1'] }
         ]);
         createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', toolPrefix: 'nodered_hemma',
             access: { mode: 'approved', allow: ['list_flows'], known: ['list_flows', 'delete_flow'] } });
@@ -364,7 +367,7 @@ describe('ftb-agent node', function () {
         assert.deepStrictEqual(calls, ['list_flows']);
     });
 
-    it('takes tools from every MCP Client wired from the tools output, also through link nodes, and nothing behind a switch or on another output', async function () {
+    it('takes tools from the MCP Clients it has chosen, on any tab, in the order of the list; warns of a deleted one, and leaves a disabled one out in silence', async function () {
         const provider = (names) => ({
             listTools: () => names.map(n => ({ name: n, inputSchema: { type: 'object', properties: {} } })),
             callTool: async (name) => ({ ok: true, text: 'from ' + name })
@@ -373,26 +376,22 @@ describe('ftb-agent node', function () {
             { role: 'assistant', tool_calls: [{ id: 't1', type: 'function', function: { name: 'b_tool', arguments: '{}' } }] },
             { role: 'assistant', content: 'ok' }
         ]);
-        const nodes = { model1: m, pa: provider(['a_tool']), pb: provider(['b_tool']), pc: provider(['c_tool']),
-            pd: provider(['d_tool']) };
+        const nodes = { model1: m, pa: provider(['a_tool']), pb: provider(['b_tool']), pc: provider(['c_tool']) };
         const RED = red(nodes, [
-            { id: 'agent1', type: 'ftb-agent', z: 'tab1', wires: [['td'], [], ['ta', 'j1', 'sw']] },
-            { id: 'ta', type: 'ftb-agent-mcp', z: 'tab1', wires: [] },
-            { id: 'j1', type: 'junction', z: 'tab1', wires: [['lo']] },
-            { id: 'lo', type: 'link out', z: 'tab1', mode: 'link', links: ['li'], wires: [] },
-            { id: 'li', type: 'link in', z: 'tab2', links: ['lo'], wires: [['tb']] },
-            { id: 'tb', type: 'ftb-agent-mcp', z: 'tab2', wires: [] },
-            { id: 'sw', type: 'switch', z: 'tab1', wires: [['tc']] },
-            { id: 'tc', type: 'ftb-agent-mcp', z: 'tab1', wires: [] },
-            { id: 'td', type: 'ftb-agent-mcp', z: 'tab1', wires: [] }
+            { id: 'agent1', type: 'ftb-agent', z: 'tab1', tools: ['tb', 'ta', 'gone', 'td'] },
+            { id: 'ta', type: 'ftb-agent-mcp', z: 'tab1' },
+            { id: 'tb', type: 'ftb-agent-mcp', z: 'tab2' },
+            { id: 'tc', type: 'ftb-agent-mcp', z: 'tab1' },
+            { id: 'td', type: 'ftb-agent-mcp', z: 'tab1', d: true }
         ]);
-        for (const [id, p] of [['ta', 'pa'], ['tb', 'pb'], ['tc', 'pc'], ['td', 'pd']]) {
+        for (const [id, p] of [['ta', 'pa'], ['tb', 'pb'], ['tc', 'pc']]) {
             createMcpNode(RED, nodes, { id, connection: 'local', provider: p, access: { mode: 'all' } });
         }
         const node = createAgent(RED, {});
         const { msg } = await run(node, { payload: 'q' });
         assert.strictEqual(msg.payload, 'ok');
-        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['a_tool', 'b_tool', 'read_result']);
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['b_tool', 'a_tool', 'read_result']);
+        assert.deepStrictEqual(msg.agent.warnings, ['1 of the chosen tools, skills or knowledge nodes are no longer in the flows']);
         assert.strictEqual(m.seen[1].messages.find(x => x.role === 'tool').content, OPEN_WORLD_NOTE + 'from b_tool');
     });
 
@@ -403,7 +402,7 @@ describe('ftb-agent node', function () {
         ]);
         const nodes = { model1: m };
         const RED = red(nodes, [
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['s1', 's2', 's3']] },
+            { id: 'agent1', type: 'ftb-agent', tools: ['s1', 's2', 's3'] },
             { id: 's1', type: 'ftb-agent-skill' }, { id: 's2', type: 'ftb-agent-skill' }, { id: 's3', type: 'ftb-agent-skill' }
         ]);
         delete require.cache[require.resolve(AGENT_SKILL)];
@@ -441,7 +440,7 @@ describe('ftb-agent node', function () {
         const nodes = { model1: m, pa: provider('ask', 'Ask one short question.'), pb: provider('plan', 'Jobs are owned by the caller.'),
             pc: provider('other', 'Never seen.'), pd: provider('dup', 'Loses to the Skill node.'), pe: provider('none', '') };
         const RED = red(nodes, [
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['ta', 'tb', 'tc', 'td', 'te', 's1']] },
+            { id: 'agent1', type: 'ftb-agent', tools: ['ta', 'tb', 'tc', 'td', 'te', 's1'] },
             { id: 'ta', type: 'ftb-agent-mcp' }, { id: 'tb', type: 'ftb-agent-mcp' }, { id: 'tc', type: 'ftb-agent-mcp' },
             { id: 'td', type: 'ftb-agent-mcp' }, { id: 'te', type: 'ftb-agent-mcp' }, { id: 's1', type: 'ftb-agent-skill' }
         ]);
@@ -478,7 +477,7 @@ describe('ftb-agent node', function () {
         const nodes = { model1: m, pa: provider('a', 'Served A.'), pb: provider('b', 'Served B.'),
             pc: { listTools: () => [], callTool: async () => ({}), getInstructions: () => { throw new Error('down'); } } };
         const RED = red(nodes, [
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['ta', 'tb', 'tc']] },
+            { id: 'agent1', type: 'ftb-agent', tools: ['ta', 'tb', 'tc'] },
             { id: 'ta', type: 'ftb-agent-mcp' }, { id: 'tb', type: 'ftb-agent-mcp' }, { id: 'tc', type: 'ftb-agent-mcp' }
         ]);
         const all = { mode: 'all' };
@@ -509,7 +508,7 @@ describe('ftb-agent node', function () {
         const nodes = { model1: m, pa: provider('a', () => [{ uri, text, entry }]), pb: provider('b', () => [{ uri, text, entry }]),
             pc: provider('c', () => { throw new Error('broken'); }), pd: provider('d') };
         const ids = ['ta', 'tb', 'tc', 'td'];
-        const RED = red(nodes, [{ id: 'agent1', type: 'ftb-agent', wires: [[], [], ids] }, ...ids.map(id => ({ id, type: 'ftb-agent-mcp' }))]);
+        const RED = red(nodes, [{ id: 'agent1', type: 'ftb-agent', tools: ids }, ...ids.map(id => ({ id, type: 'ftb-agent-mcp' }))]);
         const all = { mode: 'all' };
         createMcpNode(RED, nodes, { id: 'ta', name: 'Apple TV', connection: 'local', provider: 'pa', access: all });
         createMcpNode(RED, nodes, { id: 'tb', name: 'Not trusted', connection: 'local', provider: 'pb', access: all, serverSkills: false });
@@ -530,7 +529,7 @@ describe('ftb-agent node', function () {
         const m = model(() => ({ role: 'assistant', content: 'ok' }));
         const nodes = { model1: m };
         const RED = red(nodes, [
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['k1', 'k2', 'k3', 'k5', 'k4']] },
+            { id: 'agent1', type: 'ftb-agent', tools: ['k1', 'k2', 'k3', 'k5', 'k4'] },
             { id: 'k1', type: 'ftb-agent-knowledge' }, { id: 'k2', type: 'ftb-agent-knowledge' },
             { id: 'k3', type: 'ftb-agent-knowledge' }, { id: 'k4', type: 'ftb-agent-knowledge' },
             { id: 'k5', type: 'ftb-agent-knowledge' }
@@ -556,8 +555,8 @@ describe('ftb-agent node', function () {
         assert.deepStrictEqual(first.msg.agent.warnings, [
             'Knowledge "Empty" is empty (flow.knowledge.none)',
             'Two knowledge nodes are named "Family"; the agent gets the first one']);
-        assert.deepStrictEqual(nodes.k2._status, { fill: 'green', shape: 'dot', text: '23 chars' });
-        assert.strictEqual(nodes.k3._status.fill, 'yellow');
+        // Who read it, for a few seconds; the length after that (lib/node-use.js).
+        assert.deepStrictEqual(nodes.k2._status, { fill: 'blue', shape: 'dot', text: 'test: read' });
 
         // A new value reaches the next run without a deploy.
         RED.globalData.set('knowledge.speakers', { kitchen: 'HomePod' });
@@ -580,7 +579,7 @@ describe('ftb-agent node', function () {
         const nodes = { model1: m, srv: server };
         const RED = red(nodes, [
             { id: 'srv', type: 'ftb-mcp-server' },
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] },
+            { id: 'agent1', type: 'ftb-agent', tools: ['tools1'] },
             { id: 'tools1', type: 'ftb-agent-mcp' }
         ]);
         createMcpNode(RED, nodes, { id: 'tools1', name: 'Arcane', connection: 'local', provider: 'srv',
@@ -624,13 +623,20 @@ describe('ftb-agent node', function () {
         const nodes = { model1: m, srv: server };
         const RED = red(nodes, [
             { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] }
+            { id: 'agent1', type: 'ftb-agent', tools: ['tools1'] }
         ]);
         createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', access: { mode: 'all' } });
         node = createAgent(RED, {});
         const { msg } = await run(node, { payload: 'start' });
         assert.ok(msg.payload.startsWith('done: ' + OPEN_WORLD_NOTE + 'Refused: agent "test" is already part of this call chain'), msg.payload);
         assert.strictEqual(m.seen.length, 2);
+    });
+
+    it('saved before 0.30.0, sends nothing on the output its tools were wired to, and says what to do', async function () {
+        const RED = red({ model1: model([{ role: 'assistant', content: 'ok' }]) }, [{ id: 'agent1', type: 'ftb-agent' }]);
+        const node = createAgent(RED, { wires: [[], [], ['tools1'], []] });
+        assert.match(node._status.text, /choose its tools again/);
+        assert.strictEqual((await run(node, { payload: 'q' })).msg.payload, 'ok');
     });
 
     it('answers with the reason on output 1 when the model fails, or raises it to Catch', async function () {
@@ -727,7 +733,7 @@ describe('ftb-agent-mcp node', function () {
         };
         const nodes = { model1: m, srv };
         const RED = red(nodes, [
-            { id: 'agent1', type: 'ftb-agent', identity: 'idHemmet', wires: [[], [], ['tc']] },
+            { id: 'agent1', type: 'ftb-agent', identity: 'idHemmet', tools: ['tc'] },
             { id: 'tc', type: 'ftb-agent-mcp', wires: [] }
         ]);
         createMcpNode(RED, nodes, { id: 'tc', name: 'Hemma', connection: 'server', server: 'srv', access: { mode: 'all' } });
@@ -736,6 +742,44 @@ describe('ftb-agent-mcp node', function () {
 
         const { msg } = await run(createAgent(RED, {}), { payload: 'q' });
         assert.ok(JSON.stringify(msg.agent.warnings).includes('this agent has none'), JSON.stringify(msg.agent.warnings));
+    });
+
+    it('tells the flow about the server, new tools and each call, without the answer (0.30.0)', async function () {
+        let down = true;
+        const server = {
+            listTools: () => { if (down) throw new Error('not answering'); return [{ name: 'lamp', inputSchema: { type: 'object', properties: {} } }, { name: 'new' }]; },
+            callTool: async () => ({ ok: true, text: 'private answer' })
+        };
+        const m = model([
+            { role: 'assistant', content: 'It is down.' },
+            { role: 'assistant', tool_calls: [{ id: 't1', type: 'function', function: { name: 'lamp', arguments: '{"on":true}' } }] },
+            { role: 'assistant', content: 'On.' }
+        ]);
+        const nodes = { model1: m, srv: server };
+        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server' }, { id: 'evt', type: 'ftb-agent-mcp' }, { id: 'agent1', type: 'ftb-agent', tools: ['evt'] }]);
+        const client = createMcpNode(RED, nodes, { id: 'evt', name: 'Home', connection: 'local', provider: 'srv',
+            access: { mode: 'approved', allow: ['lamp'], known: ['lamp'] } });
+        const sent = [];
+        client.on('sent', x => sent.push(x));
+        const node = createAgent(RED, { name: 'Hemmet' });
+        const ask = { payload: 'lamp on', jwtClaims: { sub: 'u1' }, correlationId: 'q1' };
+        await run(node, { ...ask });
+        assert.strictEqual(client._status.fill, 'red');
+        down = false;
+        await run(node, { ...ask });
+        const about = { client: 'Home', server: 'Home', agent: 'Hemmet' };
+        assert.deepStrictEqual(sent.slice(0, 3), [
+            { topic: 'server', payload: { ...about, reason: 'not answering', state: 'error' } },
+            { topic: 'server', payload: { ...about, state: 'ok', previous: 'error' } },
+            { topic: 'tools', payload: { client: 'Home', server: 'Home', unreviewed: ['new'] } }]);
+        const call = sent[3];
+        assert.ok(call.payload.ms >= 0);
+        delete call.payload.ms;
+        assert.deepStrictEqual(call, { topic: 'call', correlationId: 'q1',
+            payload: { ...about, caller: 'u1', tool: 'lamp', args: { on: true }, ok: true, chars: 14 } });
+        assert.strictEqual(sent.length, 4);
+        assert.strictEqual(client._status.text, 'Hemmet: lamp');
+        client.emit('close', () => {});
     });
 
     it('says that a node saved with a connection of its own needs an MCP server node now', function () {
@@ -854,7 +898,7 @@ describe('ftb-agent with an MCP Client logged in as a person', function () {
         const nodes = { model1: m, ident: { oauthClient: () => id } };
         const RED = red(nodes, [
             { id: 'inbox', type: 'ftb-agent-mcp', wires: [] },
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['inbox']] }
+            { id: 'agent1', type: 'ftb-agent', tools: ['inbox'] }
         ]);
         RED.settings = { userDir: dir, credentialSecret: 'cs' };
         const mcp = createMcpNode(RED, nodes, { id: 'inbox', name: 'Inbox', connection: 'remote', url: 'https://inbox.example/mcp',
@@ -1062,7 +1106,7 @@ describe('ftb-agent behind a dispatcher', function () {
         const RED = red(nodes, [
             { id: 'srv', type: 'ftb-mcp-server' },
             { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
-            { id: 'net', type: 'ftb-agent', wires: [[], [], ['tools1']] }
+            { id: 'net', type: 'ftb-agent', tools: ['tools1'] }
         ]);
         createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', access: { mode: 'all' } });
         const agent = createAgent(RED, { id: 'net', name: 'Nätverk' });
@@ -1095,10 +1139,10 @@ describe('ftb-agent, a call that repeats itself (0.28.0)', function () {
             callTool: async () => ({ ok: true, text: 'empty' })
         } };
         const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server' }, { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
-            { id: 'agent1', type: 'ftb-agent', wires: [[], [], ['tools1']] }]);
+            { id: 'agent1', type: 'ftb-agent', tools: ['tools1'] }]);
         createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', name: 'Arcane',
             access: { mode: 'approved', allow: ['status'], known: ['status'] } });
-        const node = createAgent(RED, { prefixTime: false, instructions: 'x', wires: [[], [], ['tools1']] });
+        const node = createAgent(RED, { prefixTime: false, instructions: 'x', tools: ['tools1'] });
         const events = [];
         const off = trace.listen(e => events.push(e));
         const { msg } = await run(node, { payload: 'q' });
@@ -1124,9 +1168,9 @@ describe('ftb-agent confirmation', function () {
         };
         const m = model(script);
         const nodes = { model1: m, srv: server };
-        const cfg = Object.assign({ id: 'agent1', prefixTime: false, instructions: 'x', wires: [[], [], ['tools1']] }, agentConfig);
+        const cfg = Object.assign({ id: 'agent1', prefixTime: false, instructions: 'x', tools: ['tools1'] }, agentConfig);
         const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server' }, { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
-            { id: cfg.id, type: 'ftb-agent', wires: cfg.wires }].concat(extraConfigs || []));
+            { id: cfg.id, type: 'ftb-agent', tools: cfg.tools }].concat(extraConfigs || []));
         createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', name: 'Arcane',
             access: { mode: 'approved', allow: ['restart', 'status'], known: ['restart', 'status'], confirm: ['restart'] } });
         const node = createAgent(RED, cfg);
@@ -1146,7 +1190,7 @@ describe('ftb-agent confirmation', function () {
     function runAll(node, msg, onApproval) {
         return new Promise((resolve, reject) => {
             node.emit('input', msg, out => {
-                if (out[3] && onApproval) onApproval(out[3]);
+                if (out[2] && onApproval) onApproval(out[2]);
                 if (out[0]) resolve(out[0]);
             }, err => { if (err) reject(err); });
         });
@@ -1222,8 +1266,8 @@ describe('ftb-agent confirmation', function () {
         assert.strictEqual(RED.globalData.get('ftb-agents:conversation:alice:s').pending, undefined);
     });
 
-    it('asks the flow on output 4 and goes on with its answer, the caller waiting', async function () {
-        const { node, calls } = setup([restart(), said('Restarted.')], { wires: [[], [], ['tools1'], ['approver']] });
+    it('asks the flow on output 3 and goes on with its answer, the caller waiting', async function () {
+        const { node, calls } = setup([restart(), said('Restarted.')], { tools: ['tools1'], wires: [[], [], ['approver']] });
         let request;
         const r = await runAll(node, alice('restart web', { _mcpCallId: 'c1' }), out => {
             request = out;
@@ -1241,7 +1285,7 @@ describe('ftb-agent confirmation', function () {
 
     it('falls back to the conversation when the flow does not answer in time, and the flow may still approve later', async function () {
         const { node, calls, RED, c, talk } = setup([restart(), said('Restarted later.')],
-            { wires: [[], [], ['tools1'], ['approver']], approvalWait: '0' });
+            { tools: ['tools1'], wires: [[], [], ['approver']], approvalWait: '0' });
         open.push(c);
         let request;
         const first = await talk(alice('restart web', { _mcpCallId: 'c1', spectrum: { spaceId: 'sp' } }), out => { request = out; });
@@ -1562,12 +1606,12 @@ describe('the trace of a question', function () {
             { role: 'assistant', content: 'Caddy is up.' }]);
             const RED = red({ model1: m, tools1: { id: 'tools1', agentToolSource: () => ({ label: 'T',
                 list: async () => [{ name: 'list_containers', openWorld: false }], call: async () => ({ content: [] }) }) } },
-            [{ id: 'agent1', wires: [[], [], ['tools1']] }]);
+            [{ id: 'agent1', tools: ['tools1'] }]);
             const c = conversation(RED, {});
             const disp = createDispatcher(RED, { mode: 'orchestrator' });
             const dout = createDispatcherOut(RED);
             const out = sent(disp);
-            const agent = createAgent(RED, { name: 'Docker', wires: [[], [], ['tools1']] });
+            const agent = createAgent(RED, { name: 'Docker', tools: ['tools1'] });
             const turn = await c.say({ _msgid: 'm1', payload: 'is caddy up?', sessionId: 's', jwtClaims: { sub: 'fredrik' } });
             await input(disp, turn);
             await until(() => sentOn(out, 3).length);

@@ -3,9 +3,9 @@
 // sources, the answer out. msg is passed through, so a flow from MCP In through this node to
 // MCP Out answers the tool call with msg._mcpCallId intact.
 //
-// Tools and skills come from the nodes wired to the agent's third output (MCP Client and Skill,
-// lib/wiring.js), looked up on every run, so a tool node redeployed on its own is picked up
-// without restarting the agent.
+// Tools, skills and knowledge come from the nodes chosen in the agent's lists (MCP Client, Skill and
+// Knowledge; lib/resources.js), looked up on every run, so a tool node redeployed on its own is picked
+// up without restarting the agent.
 //
 // Memory: the agent keeps none of its own. A turn from Conversation In (nodes/agent-conversation-in.js)
 // carries the session's history in msg.conversation, which the agent reads; Conversation Out writes
@@ -20,7 +20,7 @@
 // server is still a tool like any other.)
 //
 // Confirmation (lib/confirm.js): a call to a tool its MCP Client marks "confirm" waits for a person.
-// With the approval output (4) wired the request goes out there, and the run waits a while for
+// With the approval output (3) wired the request goes out there, and the run waits a while for
 // msg.approval = { id, approved } on the input; otherwise, or when nobody answered in time, the
 // agent answers with the waiting call written out by this node and puts it in msg.conversation.pending,
 // which Conversation Out keeps, and the caller's next message approves it ("yes") or cancels it
@@ -32,7 +32,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { whoAsks } = require('../lib/identity');
 const { runAgent, SEARCH_TOOL, toolSearchPrompt } = require('../lib/agent-loop');
 const { buildToolset } = require('../lib/tools');
-const { wiredNodes } = require('../lib/wiring');
+const { chosenNodes } = require('../lib/resources');
 const { collectSkills, skillsPrompt, skillSource } = require('../lib/skills');
 const { collectKnowledge, knowledgePrompt } = require('../lib/knowledge');
 const { fromServers } = require('../lib/server-instructions');
@@ -43,7 +43,8 @@ const logins = require('../lib/logins');
 const { READ_TOOL } = require('../lib/result-store');
 const trace = require('../lib/trace');
 
-const APPROVAL_PORT = 3;
+const APPROVAL_PORT = 2;
+const OUTPUTS = 3;
 
 // Which agents a run is nested in. An agent that is reached again through a local tool would
 // otherwise call itself until something times out.
@@ -111,7 +112,14 @@ module.exports = function (RED) {
         if (approve.error) node.warn('"Approve with" is not a valid pattern (' + approve.error + '); the default is used.');
         const approvalMinutes = config.approvalMinutes === '' || config.approvalMinutes === undefined ? 15 : Number(config.approvalMinutes);
         const approvalWaitMs = (config.approvalWait === '' || config.approvalWait === undefined ? 60 : Number(config.approvalWait)) * 1000;
-        const approvalWired = () => Array.isArray(config.wires) && Array.isArray(config.wires[APPROVAL_PORT])
+        // Saved before 0.30.0 the node had a fourth output, and the tools were wired to the third, which
+        // now is approval: nothing goes out there until the node is saved anew.
+        const old = Array.isArray(config.wires) && config.wires.length > OUTPUTS;
+        if (old) {
+            node.error('LLM-Agent "' + name + '" was saved before 0.30.0: choose its tools, skills and knowledge in '
+                + 'the dialog, and deploy. Until then it runs without them.');
+        }
+        const approvalWired = () => !old && Array.isArray(config.wires) && Array.isArray(config.wires[APPROVAL_PORT])
             && config.wires[APPROVAL_PORT].length > 0;
         // Runs waiting for a flow's answer, by request id; and requests answered in the conversation,
         // which a flow may still approve later — with the message they came with, so the answer goes
@@ -119,12 +127,12 @@ module.exports = function (RED) {
         const waiters = new Map();
         const late = new Map();
 
-        // What the tools & skills output is wired to, now: tool sources, skills and knowledge (the
-        // knowledge nodes' promises, read on every run).
+        // What the agent has chosen, as it is now: tool sources, skills and knowledge (the knowledge
+        // nodes' promises, read on every run).
         // MCP Clients that pass their server's instructions on (0.17.0) add a skill or a knowledge
         // block; the nodes' own skills and knowledge come first when two share a name. The skills the
         // servers themselves offer (0.29.0) come beside them, under a name of their own.
-        const wired = async (signal) => {
+        const resources = async (signal) => {
             const sources = [];
             const skills = [];
             const knowledge = [];
@@ -133,10 +141,11 @@ module.exports = function (RED) {
             // Who the tools are asked for: an MCP Client on a server that uses the agent's identity
             // connects as this agent's Identity (0.18.0).
             const agentCtx = { identity: config.identity || '', agent: name };
-            for (const n of wiredNodes(RED, node)) {
+            const chosen = chosenNodes(RED, node, config.tools);
+            for (const n of chosen.nodes) {
                 if (typeof n.agentToolSource === 'function') sources.push(n.agentToolSource(agentCtx));
-                if (typeof n.agentSkill === 'function') skills.push(n.agentSkill());
-                if (typeof n.agentKnowledge === 'function') knowledge.push(n.agentKnowledge());
+                if (typeof n.agentSkill === 'function') skills.push(n.agentSkill(agentCtx));
+                if (typeof n.agentKnowledge === 'function') knowledge.push(n.agentKnowledge(agentCtx));
                 if (typeof n.agentServerInstructions === 'function') served.push(n.agentServerInstructions(signal, agentCtx));
                 if (typeof n.agentServerSkills === 'function') offered.push(n.agentServerSkills(signal, agentCtx));
             }
@@ -144,11 +153,15 @@ module.exports = function (RED) {
             const s = fromServers(fromServer);
             const sk = collectSkills(skills.concat(s.skills), offers);
             const kn = collectKnowledge(read.concat(s.knowledge));
-            return { sources, skills: sk.skills, skillServers: sk.servers, blocks: kn.blocks, warnings: [...s.warnings, ...sk.warnings, ...kn.warnings] };
+            return { sources, skills: sk.skills, skillServers: sk.servers, blocks: kn.blocks, warnings: [
+                ...(chosen.missing.length ? [chosen.missing.length + ' of the chosen tools, skills or knowledge nodes are no longer in the flows'] : []),
+                ...s.warnings, ...sk.warnings, ...kn.warnings] };
         };
 
         if (!model) {
             node.status({ fill: 'red', shape: 'ring', text: 'no model' });
+        } else if (old) {
+            node.status({ fill: 'red', shape: 'ring', text: 'choose its tools again (0.30.0)' });
         } else {
             node.status({});
         }
@@ -177,11 +190,11 @@ module.exports = function (RED) {
         // pending } where pending is set when the conversation has to answer the request.
         async function converse(c) {
             c.shown = new Set();
-            const { sources, skills, skillServers, blocks, warnings: wiredWarnings } = await wired(c.signal);
+            const { sources, skills, skillServers, blocks, warnings: chosenWarnings } = await resources(c.signal);
             const all = sources.concat(skills.length || skillServers.size ? [skillSource(skills, skillServers)] : [],
                 c.role === 'orchestrator' ? [reportBackSource()] : []);
             const toolset = await buildToolset(all, c.signal, { reserved: [SEARCH_TOOL, READ_TOOL], ctx: c.toolCtx });
-            toolset.warnings.unshift(...wiredWarnings);
+            toolset.warnings.unshift(...chosenWarnings);
             for (const w of toolset.warnings) node.warn(w);
 
             // Tool search: on, or auto when the definitions the model would get are longer than the
@@ -242,7 +255,7 @@ module.exports = function (RED) {
                         c.send([null, Object.assign(channelFields(c.msg, RED.util.cloneMessage), {
                             topic: 'progress', payload: line, progress: p, agent: name,
                             sessionId: c.conversationId, correlationId: c.correlationId, _mcpCallId: c.msg._mcpCallId
-                        }), null, null]);
+                        }), null]);
                     }
                 }));
                 add(result);
@@ -263,7 +276,7 @@ module.exports = function (RED) {
                 if (flow) {
                     const request = { id, agent: name, agentId: node.id, user: c.toolCtx && c.toolCtx.caller, session: c.conversationId,
                         calls, text, expiresAt };
-                    c.send([null, null, null, { topic: 'approval', payload: request, approval: request, agent: name,
+                    c.send([null, null, { topic: 'approval', payload: request, approval: request, agent: name,
                         sessionId: c.conversationId, correlationId: c.correlationId }]);
                     node.status({ fill: 'yellow', shape: 'ring', text: 'waiting for approval' });
                     c.timer.pause();
@@ -318,7 +331,7 @@ module.exports = function (RED) {
                     ? 'Refused: agent "' + name + '" is already part of this call chain and would call itself.'
                     : 'Refused: agents are nested ' + outer.length + ' deep, the limit is ' + MAX_DEPTH + '.';
                 msg.agent = { error: msg.payload, durationMs: 0 };
-                send([msg, null, null, null]);
+                send([msg, null, null]);
                 return done();
             }
 
@@ -423,7 +436,7 @@ module.exports = function (RED) {
                     msg.payload = withLogins((result.paused.text ? result.paused.text.trim() + '\n\n' : '') + pending.text, info);
                     msg.agent = Object.assign(info, { pending: { id: pending.id, expiresAt: pending.expiresAt },
                         durationMs: Date.now() - started });
-                    send([msg, null, null, null]);
+                    send([msg, null, null]);
                     node.status({ fill: 'yellow', shape: 'ring', text: 'waiting for approval in the conversation' });
                     return done();
                 }
@@ -437,7 +450,7 @@ module.exports = function (RED) {
                 if (lateApproval) delete msg.approval;
                 msg.agent = Object.assign(info, { stepLimitReached: result.stepLimitReached,
                     ...(result.repeatedCall ? { repeatedCall: result.repeatedCall } : {}), durationMs: Date.now() - started });
-                send([msg, null, null, null]);
+                send([msg, null, null]);
                 node.status({ fill: result.repeatedCall ? 'yellow' : 'green', shape: 'dot',
                     text: ((Date.now() - started) / 1000).toFixed(1) + ' s, ' + result.modelCalls + ' calls'
                         + (result.repeatedCall ? ', stopped: ' + result.repeatedCall.tool + ' repeated' : '') });
@@ -454,7 +467,7 @@ module.exports = function (RED) {
                     const failed = { id: node.id, name, sessionId: conversationId, error: reason, durationMs: Date.now() - started };
                     msg.payload = withLogins('The agent could not answer: ' + reason, failed);
                     msg.agent = failed;
-                    send([msg, null, null, null]);
+                    send([msg, null, null]);
                     done();
                 }
             } finally {

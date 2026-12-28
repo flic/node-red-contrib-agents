@@ -67,16 +67,33 @@
 </script>
 
 <script type="text/html" data-help-name="ftb-agent-mcp">
-    <p>The tools of one MCP server, for the LLM-Agents wired to this node. Wire an agent's
-    <em>tools &amp; skills</em> output (the third) to this node's input — directly, or through link
-    nodes and junctions. Nothing is ever sent to it: the wire says which agents may use these tools.</p>
+    <p>The tools of one MCP server, for the LLM-Agents that have chosen this node under
+    <em>Tools</em>. Its dialog says which agents use it, and its status shows for a
+    moment which agent calls which tool.</p>
     <p>The <strong>Server</strong> is an <strong>MCP server</strong> config node: where the server is
     and how to reach it. This node holds what an agent gets from it: the tools, approvals, prefix and
     instructions. Several MCP Clients can use one server, so two agents that need different tools from
-    the same server each get a small MCP Client next to them.</p>
-    <p>When the server uses <em>the identity of the agent that asks</em>, the agents wired here use
-    their own Identity; the status names a wired agent without one, and the tools are listed as the
-    first wired agent that has one.</p>
+    the same server each choose an MCP Client of their own.</p>
+    <p>When the server uses <em>the identity of the agent that asks</em>, the agents use their own
+    Identity; the status names an agent without one, and the tools are listed as the first agent that
+    has one.</p>
+
+    <h3>Outputs</h3>
+    <p>What happens, for a flow to act on: a notification when a login has run out, a log of every write.
+    <code>msg.topic</code> says which; <code>msg.payload</code> has <code>client</code> and
+    <code>server</code> (their names) and:</p>
+    <dl class="message-properties">
+        <dt>server</dt><dd>The server's state changed: <code>state</code> is <code>ok</code>,
+        <code>login</code> (with <code>person</code>) or <code>error</code> (with <code>reason</code>), and
+        <code>previous</code> what it was. It is noticed when the flows start and when an agent uses the
+        server; nothing polls it.</dd>
+        <dt>tools</dt><dd>The server has new tools that nobody has approved or left out:
+        <code>unreviewed</code>, their names.</dd>
+        <dt>call</dt><dd>An agent called a tool: <code>agent</code>, <code>caller</code>,
+        <code>tool</code>, <code>args</code>, <code>ok</code>, <code>chars</code>, <code>ms</code>, and
+        <code>error</code> when no answer came. The answer itself is never sent, but <code>args</code> are
+        what the model wrote, and may be personal.</dd>
+    </dl>
 
     <h3>Tools</h3>
     <p><strong>Fetch tools</strong> lists what the server offers, marked <em>read</em> or
@@ -117,7 +134,7 @@
     <code>-</code>, at most 30. <strong>From name</strong> fills it in from the node's name. Leave it empty for
     a server whose tools are unique among the agent's sources.</p>
     <p><strong>Fetch tools</strong> asks the deployed MCP server node. On a server that uses the
-    identity of the agent that asks, deploy this node wired to an agent first.</p>
+    identity of the agent that asks, choose this node in an agent and deploy first.</p>
 
     <h3>Instructions</h3>
     <p>An MCP server can say how its tools go together (<code>instructions</code> in its answer to
@@ -413,7 +430,7 @@
         color: '#b3d1ff',
         paletteLabel: 'MCP Client',
         defaults: {
-            name:         { value: '' },
+            name:         { value: '', validate: function (v, opt) { return !RED.ftbAgents || RED.ftbAgents.uniqueName(this, v); } },
             // 0.19.0: the server, required; the connection moved there.
             server:       { value: '', type: 'ftb-agent-mcp-server', required: true },
             access:       { value: { mode: 'approved', allow: [], known: [], always: [], confirm: [] } },
@@ -430,9 +447,10 @@
             // 0.29.0: the server's own skills; a node saved without a value offers them.
             serverSkills:              { value: true }
         },
-        inputs: 1,
-        outputs: 0,
-        inputLabels: 'from an LLM-Agent\'s tools & skills output',
+        inputs: 0,
+        outputs: 1,
+        outputLabels: 'events: server state, new tools, calls',
+        agentResource: 'tools',
         icon: 'font-awesome/fa-wrench',
         label: function () {
             const s = this.server ? RED.nodes.node(this.server) : null;
@@ -601,6 +619,7 @@
             });
             // A list fetched for another server would approve the wrong names.
             $('#node-input-server').on('change', () => { if (shown) { shown = null; out.text('Fetch the tools of this server.'); $('#ftb-agent-mcp-select').hide(); } });
+            if (RED.ftbAgents) RED.ftbAgents.showUsedBy(node);
         },
         oneditsave: function () {
             this.includeServerInstructions = $('#ftb-agent-mcp-content').val() !== 'own';

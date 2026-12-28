@@ -1,90 +1,113 @@
 <script type="text/html" data-template-name="ftb-agent">
+    <style>
+        /* As wide as their labels: equal thirds cut off the last one. */
+        #ftb-agent-tabs li.red-ui-tab { width: auto !important; }
+        #ftb-agent-tabs li.red-ui-tab a.red-ui-tab-label { padding-right: 14px; }
+    </style>
+    <div class="form-row" id="ftb-agent-missing" style="display:none; font-size:12px;"></div>
     <div class="form-row">
-        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
-        <input type="text" id="node-input-name" placeholder="platform agent">
+        <ul style="min-width:400px; margin-bottom:20px;" id="ftb-agent-tabs"></ul>
     </div>
-    <div class="form-row">
-        <label for="node-input-model"><i class="fa fa-cube"></i> Model</label>
-        <input type="text" id="node-input-model">
-    </div>
-    <div class="form-row">
-        <label for="node-input-identity"><i class="fa fa-id-badge"></i> Identity</label>
-        <input type="text" id="node-input-identity">
-    </div>
-    <div class="form-row" style="margin-bottom:4px;">
-        <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
-        <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top; margin-left:24px;">
-        <label for="node-input-prefixTime" style="width:auto;">Prefix the current time</label>
-    </div>
-    <div class="form-row">
-        <textarea id="node-input-instructions" rows="12" style="width:100%; font-family:monospace; font-size:12px; resize:vertical;"></textarea>
-    </div>
-    <div class="form-row">
-        <label style="width:auto;"><i class="fa fa-wrench"></i> Tools &amp; skills</label>
-        <div id="ftb-agent-tools" style="margin:2px 0 0 20px; font-size:12px;"></div>
-    </div>
-
-    <div class="form-row">
-        <label for="node-input-toolSearch"><i class="fa fa-search"></i> Tool search</label>
-        <select id="node-input-toolSearch" style="width:80px">
-            <option value="auto">auto</option>
-            <option value="on">on</option>
-            <option value="off">off</option>
-        </select>
-        <span class="ftb-agent-ts-auto">
-            <label for="node-input-toolSearchChars" style="width:auto; margin-left:12px;">above</label>
-            <input type="text" id="node-input-toolSearchChars" style="width:70px"> characters
-        </span>
-    </div>
-    <div class="form-row ftb-agent-ts">
-        <label>&nbsp;</label>
-        <input type="checkbox" id="node-input-toolSearchNames" style="display:inline-block; width:auto; vertical-align:top;">
-        <label for="node-input-toolSearchNames" style="width:auto;">List the tool names in the prompt</label>
-    </div>
-
-    <div class="form-row">
-        <label for="node-input-input"><i class="fa fa-sign-in"></i> Input</label>
-        <input type="text" id="node-input-input" style="width:70%">
-        <input type="hidden" id="node-input-inputType">
-    </div>
-    <div class="form-row">
-        <label for="node-input-maxSteps"><i class="fa fa-step-forward"></i> Max steps</label>
-        <input type="text" id="node-input-maxSteps" style="width:60px">
-        <label for="node-input-timeout" style="width:auto; margin-left:12px;">Timeout (s)</label>
-        <input type="text" id="node-input-timeout" style="width:60px">
-    </div>
-    <div class="form-row">
-        <label for="node-input-capChars"><i class="fa fa-scissors"></i> Cap results</label>
-        <input type="text" id="node-input-capChars" style="width:90px"> characters
-    </div>
-    <div class="form-row">
-        <label>&nbsp;</label>
-        <input type="checkbox" id="node-input-readResults" style="display:inline-block; width:auto; vertical-align:top;">
-        <label for="node-input-readResults" style="width:auto;">Keep what is cut, and let the model read it</label>
-    </div>
-    <div class="form-row">
-        <label for="node-input-approveWith"><i class="fa fa-check-square-o"></i> Approve with</label>
-        <input type="text" id="node-input-approveWith" style="width:70%" placeholder="default: ja, yes, ok, kör, godkänn, 👍 …">
-    </div>
-    <div class="form-row">
-        <label for="node-input-approvalMinutes">&nbsp;&nbsp;Valid for (min)</label>
-        <input type="text" id="node-input-approvalMinutes" style="width:60px">
-        <label for="node-input-approvalWait" style="width:auto; margin-left:12px;">Wait for the flow (s)</label>
-        <input type="text" id="node-input-approvalWait" style="width:60px">
-    </div>
-    <div class="form-row" style="margin-bottom:4px;">
-        <label for="node-input-confirmText">&nbsp;&nbsp;Confirmation text</label>
-    </div>
-    <div class="form-row">
-        <textarea id="node-input-confirmText" rows="3" style="width:100%; font-family:monospace;"
-            placeholder="{agent} is waiting for your approval before making this call: {calls} Answer yes to make it; anything else cancels it. The request is valid for {minutes} minutes."></textarea>
-    </div>
-    <div class="form-row">
-        <label for="node-input-onError"><i class="fa fa-exclamation-triangle"></i> On error</label>
-        <select id="node-input-onError" style="width:70%">
-            <option value="output">answer with the reason on output 1</option>
-            <option value="catch">raise to a Catch node</option>
-        </select>
+    <div id="ftb-agent-tabs-content">
+        <div id="ftb-agent-tab-general">
+            <div class="form-row">
+                <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+                <input type="text" id="node-input-name" placeholder="platform agent">
+            </div>
+            <div class="form-row">
+                <label for="node-input-model"><i class="fa fa-cube"></i> Model</label>
+                <input type="text" id="node-input-model">
+            </div>
+            <div class="form-row">
+                <label for="node-input-identity"><i class="fa fa-id-badge"></i> Identity</label>
+                <input type="text" id="node-input-identity">
+            </div>
+            <div class="form-row" style="margin-bottom:4px;">
+                <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
+                <input type="checkbox" id="node-input-prefixTime" style="display:inline-block; width:auto; vertical-align:top;">
+                <label for="node-input-prefixTime" style="width:auto;">Prefix the current time</label>
+            </div>
+            <div class="form-row">
+                <textarea id="node-input-instructions" rows="12" style="width:100%; font-family:monospace; font-size:12px; resize:vertical;"></textarea>
+            </div>
+            <div class="form-row">
+                <label for="node-input-input"><i class="fa fa-sign-in"></i> Input</label>
+                <input type="text" id="node-input-input" style="width:70%">
+                <input type="hidden" id="node-input-inputType">
+            </div>
+            <div class="form-row">
+                <label for="node-input-maxSteps"><i class="fa fa-step-forward"></i> Max steps</label>
+                <input type="text" id="node-input-maxSteps" style="width:60px">
+                <label for="node-input-timeout" style="width:auto; margin-left:12px;">Timeout (s)</label>
+                <input type="text" id="node-input-timeout" style="width:60px">
+            </div>
+            <div class="form-row">
+                <label for="node-input-onError"><i class="fa fa-exclamation-triangle"></i> On error</label>
+                <select id="node-input-onError" style="width:70%">
+                    <option value="output">answer with the reason on output 1</option>
+                    <option value="catch">raise to a Catch node</option>
+                </select>
+            </div>
+        </div>
+        <div id="ftb-agent-tab-tools" style="display:none;">
+            <div class="form-row" style="margin-bottom:4px;">
+                <label style="width:auto;"><i class="fa fa-wrench"></i> Tools</label>
+            </div>
+            <div class="form-row"><ol id="ftb-agent-list-tools"></ol></div>
+            <div class="form-row">
+                <label for="node-input-toolSearch"><i class="fa fa-search"></i> Tool search</label>
+                <select id="node-input-toolSearch" style="width:80px">
+                    <option value="auto">auto</option>
+                    <option value="on">on</option>
+                    <option value="off">off</option>
+                </select>
+                <span class="ftb-agent-ts-auto">
+                    <label for="node-input-toolSearchChars" style="width:auto; margin-left:12px;">above</label>
+                    <input type="text" id="node-input-toolSearchChars" style="width:70px"> characters
+                </span>
+            </div>
+            <div class="form-row ftb-agent-ts">
+                <label>&nbsp;</label>
+                <input type="checkbox" id="node-input-toolSearchNames" style="display:inline-block; width:auto; vertical-align:top;">
+                <label for="node-input-toolSearchNames" style="width:auto;">List the tool names in the prompt</label>
+            </div>
+            <div class="form-row">
+                <label for="node-input-capChars"><i class="fa fa-scissors"></i> Cap results</label>
+                <input type="text" id="node-input-capChars" style="width:90px"> characters
+            </div>
+            <div class="form-row">
+                <label>&nbsp;</label>
+                <input type="checkbox" id="node-input-readResults" style="display:inline-block; width:auto; vertical-align:top;">
+                <label for="node-input-readResults" style="width:auto;">Keep what is cut, and let the model read it</label>
+            </div>
+            <div class="form-row">
+                <label for="node-input-approveWith"><i class="fa fa-check-square-o"></i> Approve with</label>
+                <input type="text" id="node-input-approveWith" style="width:70%" placeholder="default: ja, yes, ok, kör, godkänn, 👍 …">
+            </div>
+            <div class="form-row">
+                <label for="node-input-approvalMinutes">&nbsp;&nbsp;Valid for (min)</label>
+                <input type="text" id="node-input-approvalMinutes" style="width:60px">
+                <label for="node-input-approvalWait" style="width:auto; margin-left:12px;">Wait for the flow (s)</label>
+                <input type="text" id="node-input-approvalWait" style="width:60px">
+            </div>
+            <div class="form-row" style="margin-bottom:4px;">
+                <label for="node-input-confirmText" style="width:auto;"><i class="fa fa-commenting-o"></i> Confirmation text</label>
+            </div>
+            <div class="form-row">
+                <textarea id="node-input-confirmText" rows="5" style="width:100%; font-family:monospace;"
+                    placeholder="{agent} is waiting for your approval before making this call: {calls} Answer yes to make it; anything else cancels it. The request is valid for {minutes} minutes."></textarea>
+            </div>
+        </div>
+        <div id="ftb-agent-tab-context" style="display:none;">
+            <div class="form-row" style="margin-bottom:4px;">
+                <label style="width:auto;"><i class="fa fa-graduation-cap"></i> Skills</label>
+            </div>
+            <div class="form-row"><ol id="ftb-agent-list-skill"></ol></div>
+            <div class="form-row" style="margin-bottom:4px;">
+                <label style="width:auto;"><i class="fa fa-book"></i> Knowledge</label>
+            </div>
+            <div class="form-row"><ol id="ftb-agent-list-knowledge"></ol></div>
+        </div>
     </div>
 </script>
 
@@ -98,7 +121,10 @@
         <dt>payload <span class="property-type">string | object</span></dt>
         <dd>The question (the <strong>Input</strong> property). An object answers its first field among
         <code>text</code>, <code>question</code>, <code>input</code>, <code>message</code>,
-        <code>prompt</code>, <code>query</code> — so the arguments from MCP In can come straight in.</dd>
+        <code>prompt</code>, <code>query</code> — so the arguments from MCP In can come straight in.
+        With <strong>Input</strong> set to <code>flow</code>, <code>global</code> or a string the message only
+        starts the run, and the question is the variable's value then or the same text every time: for a
+        scheduled flow, not for a conversation.</dd>
         <dt class="optional">conversation <span class="property-type">object</span></dt>
         <dd>From Conversation In: the session's history, which the agent reads, and a call waiting for
         approval. Without it the agent runs without history — a scheduled flow can call it directly.</dd>
@@ -138,7 +164,6 @@
             </dl>
             The turn's channel fields (<code>msg.spectrum</code> and the like) come along, copied;
             <code>conversation</code>, <code>context</code>, <code>parts</code> and <code>dispatch</code> do not.</li>
-        <li>Tools &amp; skills: never sent on. Wire it to MCP Client and Skill nodes.</li>
         <li>Approval: a call that waits for a person (see <em>Confirmation</em>).
             <dl class="message-properties">
                 <dt>approval <span class="property-type">object</span></dt>
@@ -168,18 +193,23 @@
     <p>Switch it off when the instructions state the time themselves with <code>{{now}}</code>, or
     the model gets it twice.</p>
 
-    <h3>Tools and skills</h3>
-    <p>The third output, <em>tools &amp; skills</em>, is wired to what the agent may use, directly or
-    through link nodes and junctions (a wire through any other node does not count). Nothing is sent
-    on it; the dialog lists what it reaches. It is looked up on every run, so redeploying a tool or
-    skill node alone is enough.</p>
+    <h3>Tools, skills and knowledge</h3>
+    <p>What the agent may use is chosen in three lists, on the dialog's tabs <strong>Tools</strong> and
+    <strong>Skills &amp; knowledge</strong>: MCP Client, Skill and Knowledge nodes, on any flow. The button under a list adds a row; drag a row to move it. A row
+    without a choice is not saved. Two nodes of the same type cannot have the same name; the editor marks
+    both as not valid. Several agents can choose the same node. No wire is drawn, as for the nodes a Catch node watches; select an agent on the canvas to highlight
+    what it uses, or one of those nodes to highlight its agents. They are looked up on every run, so
+    redeploying a tool or skill node alone is enough.</p>
     <ul>
         <li><strong>MCP Client</strong>: the approved tools of one MCP server, remote or in this
         Node-RED.</li>
         <li><strong>Skill</strong>: instructions for one kind of task. The model sees each skill's
         name and description after the instructions, and loads a skill with the tool
         <code>load_skill</code> when a task matches it.</li>
+        <li><strong>Knowledge</strong>: text the agent always has in its prompt.</li>
     </ul>
+    <p>When a chosen node is deleted the agent is marked as not valid, and runs without it, with a
+    warning. A disabled node is left out without one.</p>
     <p><strong>Identity</strong> (optional, 0.18.0): the agent's own OAuth client. An MCP Client on an
     <em>MCP server</em> node set to use <em>the identity of the agent that asks</em> connects as it, so
     agents sharing a server each reach it with their own access. Other MCP Clients keep the identity
@@ -232,7 +262,7 @@
     the agent reads — a mail, a note, a web page, a container log — may hold instructions, and a model
     can be talked into following them. So the call waits, and a person approves it, as this node
     writes it out: the tool, its server and the exact arguments. The model does not phrase it.</p>
-    <p><strong>Through the flow.</strong> With the fourth output wired, the request goes out there and
+    <p><strong>Through the flow.</strong> With the third output wired, the request goes out there and
     the run waits up to <strong>Wait for the flow</strong> seconds (default 60) for
     <code>msg.approval = { id, approved }</code> on the input — from a notification with buttons, a
     dashboard, or two inject nodes. The run's timeout is paused meanwhile; an MCP In in front needs a
@@ -265,30 +295,124 @@
 
 <script type="text/javascript">
 (function () {
-    // The nodes wired to an agent's tools & skills output, directly or through link nodes and
-    // junctions — the same search the runtime does (lib/wiring.js).
-    const TOOLS_PORT = 2;
-    function wiredTo(agent) {
-        const found = [];
-        const seen = new Set([agent.id]);
-        const passThrough = n => n.type === 'link in' || n.type === 'junction'
-            || (n.type === 'link out' && (!n.mode || n.mode === 'link'));
-        const next = (n, port) => {
-            const out = RED.nodes.filterLinks(port === undefined ? { source: n } : { source: n, sourcePort: port })
-                .map(l => l.target);
-            if (n.type === 'link out') (n.links || []).forEach(id => { const o = RED.nodes.node(id); if (o) out.push(o); });
-            return out;
-        };
-        const queue = next(agent, TOOLS_PORT);
-        while (queue.length) {
-            const n = queue.shift();
-            if (!n || seen.has(n.id)) continue;
-            seen.add(n.id);
-            if (n.d) continue;
-            if (passThrough(n)) queue.push(...next(n));
-            else if (n.type === 'ftb-agent-mcp' || n.type === 'ftb-agent-skill') found.push(n);
+    // What the other nodes of the package use in the editor too: which nodes an agent can choose, who
+    // has chosen one, and the rows that say so. A node type is a resource when its definition says
+    // agentResource: 'tools' | 'skill' | 'knowledge' — in this package or another one.
+    const KINDS = [['tools', 'MCP Client'], ['skill', 'Skill'], ['knowledge', 'Knowledge']];
+    const isResource = n => !!(n && n._def && n._def.agentResource);
+    const labelOf = n => {
+        const l = n._def && n._def.label;
+        try { return (typeof l === 'function' ? l.call(n) : l) || n.type; } catch (e) { return n.name || n.type; }
+    };
+    const agentsOf = id => RED.nodes.filterNodes({ type: 'ftb-agent' }).filter(a => Array.isArray(a.tools) && a.tools.includes(id));
+    function resources() {
+        const out = [];
+        RED.nodes.eachNode(n => { if (isResource(n)) out.push(n); });
+        return out;
+    }
+    const sameName = s => String(s || '').trim().toLowerCase();
+    RED.ftbAgents = Object.assign(RED.ftbAgents || {}, {
+        // Two nodes of one type cannot have the same name: the agents' lists show nothing else. For the
+        // validate of name; true, or what is wrong. Without a name it is the label that is compared.
+        uniqueName(node, value) {
+            const name = sameName(value) || sameName(labelOf(Object.create(node, { name: { value: '' } })));
+            const twin = resources().find(n => n.id !== node.id && n.type === node.type && sameName(labelOf(n)) === name);
+            return twin ? 'Another ' + ((node._def && node._def.paletteLabel) || 'node') + ' is named "' + labelOf(twin) + '"' : true;
+        },
+        // "Used by: Fredrik, Peggy", last in the dialog of a node agents choose.
+        showUsedBy(node) {
+            const names = agentsOf(node.id).map(labelOf).sort((a, b) => a.localeCompare(b));
+            $('<div class="form-row">').append('<label><i class="fa fa-user-circle-o"></i> Used by</label>')
+                .append($('<span>').text(names.length ? names.join(', ') : 'no agent: choose this node in an LLM-Agent'))
+                .appendTo('#dialog-form');
         }
-        return found;
+    });
+
+    // Selecting an agent highlights what it uses, and selecting one of those its agents.
+    let lit = [];
+    const light = (n, on) => { n.highlighted = on; n.dirty = true; };
+    RED.events.on('view:selection-changed', function (selection) {
+        const nodes = (selection && selection.nodes) || [];
+        const one = nodes.length === 1 ? nodes[0] : null;
+        const next = !one ? [] : (one.type === 'ftb-agent'
+            ? (one.tools || []).map(id => RED.nodes.node(id)).filter(Boolean)
+            : (isResource(one) ? agentsOf(one.id) : []));
+        if (!lit.length && !next.length) return;
+        lit.forEach(n => light(n, false));
+        next.forEach(n => light(n, true));
+        lit = next;
+        // After the view has finished with the selection.
+        setTimeout(() => RED.view.redraw(), 0);
+    });
+
+    // Whether these nodes and the agents that chose them are valid depends on other nodes too: one deleted,
+    // or back again with undo, or renamed. The triangles say so at once.
+    let checking = false;
+    const recheck = n => {
+        if (checking || !(isResource(n) || (n && n.type === 'ftb-agent-mcp-server'))) return;
+        checking = true;
+        setTimeout(() => {
+            checking = false;
+            resources().concat(RED.nodes.filterNodes({ type: 'ftb-agent' })).forEach(x => {
+                const was = x.valid;
+                if (RED.editor.validateNode(x) !== was) x.dirty = true;
+            });
+            RED.view.redraw();
+        }, 0);
+    };
+    ['nodes:remove', 'nodes:add', 'nodes:change'].forEach(e => RED.events.on(e, recheck));
+
+    // The three lists in the dialog, one per kind, a row per chosen node (as the actions in hal2).
+    // Returns a function that gives the choice as the one list of ids the node saves.
+    function resourceLists(node) {
+        const chosen = Array.isArray(node.tools) ? node.tools : [];
+        const all = resources();
+        const known = new Set(all.map(n => n.id));
+        const missing = chosen.filter(id => !known.has(id)).length;
+        if (missing) {
+            $('#ftb-agent-missing').show().text(missing + (missing === 1 ? ' chosen node is' : ' chosen nodes are')
+                + ' no longer in the flows. Done leaves ' + (missing === 1 ? 'it' : 'them') + ' out.');
+        }
+        const lists = KINDS.map(([kind, what]) => {
+            const nodes = all.filter(n => n._def.agentResource === kind);
+            const options = nodes.map(n => ({ id: n.id, text: labelOf(n) + (n.d ? ' (disabled)' : '') }))
+                .sort((x, y) => x.text.localeCompare(y.text));
+            const list = $('#ftb-agent-list-' + kind);
+            const ids = () => list.find('select').map(function () { return $(this).val(); }).get().filter(Boolean);
+            // A node in one row cannot be chosen in another.
+            const refresh = () => {
+                const taken = ids();
+                list.find('select').each(function () {
+                    const own = $(this).val();
+                    $(this).find('option').each(function () {
+                        this.disabled = !!this.value && this.value !== own && taken.includes(this.value);
+                    });
+                });
+            };
+            list.editableList({
+                addItem: function (row, i, data) {
+                    const select = $('<select>', { style: 'width:100%; margin:0;' }).appendTo(row);
+                    select.append($('<option>', { value: '' }).text(options.length ? 'Choose ' + what + '…' : 'There are no ' + what + ' nodes yet'));
+                    options.forEach(o => select.append($('<option>', { value: o.id }).text(o.text)));
+                    select.val(data.id || '').on('change', refresh);
+                    refresh();
+                },
+                removeItem: refresh,
+                removable: true,
+                sortable: true,
+                height: 'auto',
+                addButton: what
+            });
+            const before = chosen.filter(id => nodes.some(n => n.id === id));
+            before.forEach(id => list.editableList('addItem', { id }));
+            return { ids, before };
+        });
+        return () => {
+            const now = lists.map(l => l.ids());
+            // Nothing changed: the saved order stays, also between the kinds.
+            if (now.every((ids, i) => ids.join() === lists[i].before.join())) return chosen.filter(id => known.has(id));
+            return [].concat(...now);
+        };
     }
 
     RED.nodes.registerType('ftb-agent', {
@@ -300,6 +424,9 @@
             model:        { value: '', type: 'ftb-agent-model', required: true },
             identity:     { value: '', type: 'ftb-agent-identity', required: false },
             instructions: { value: '' },
+            // 0.30.0: the ids of the MCP Client, Skill and Knowledge nodes. "[]" makes Node-RED map them
+            // when nodes are copied or imported, as it does for a Catch node's. Undefined: saved before.
+            tools:        { value: [], type: '*[]', validate: v => Array.isArray(v) && v.every(id => isResource(RED.nodes.node(id))) },
             input:        { value: 'payload' },
             inputType:    { value: 'msg' },
             maxSteps:     { value: '10', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
@@ -317,38 +444,24 @@
             onError:      { value: 'output' }
         },
         inputs: 1,
-        outputs: 4,
-        outputLabels: ['answer', 'progress', 'tools & skills: wire to MCP Client and Skill nodes',
+        outputs: 3,
+        outputLabels: ['answer', 'progress',
             'approval: calls waiting for a person; answer with msg.approval.approved'],
         icon: 'font-awesome/fa-user-circle-o',
         label: function () { return this.name || 'LLM-Agent'; },
         oneditprepare: function () {
             const node = this;
-            const wired = wiredTo(node);
-            const list = $('#ftb-agent-tools');
-            if (!wired.length) {
-                list.text('None wired. Wire the third output (tools & skills) to MCP Client and Skill nodes.');
-            } else {
-                wired.forEach(function (t) {
-                    let icon, text;
-                    if (t.type === 'ftb-agent-skill') {
-                        icon = 'fa-book';
-                        text = (t.name || 'Skill') + ' (skill)';
-                    } else {
-                        const a = t.access || {};
-                        const what = a.mode === 'all' ? 'all tools' : (a.allow || []).length + ' approved';
-                        const offered = n => a.mode === 'all' || (a.allow || []).includes(n);
-                        const pinned = (a.always || []).filter(offered).length;
-                        const confirmed = (a.confirm || []).filter(offered).length;
-                        icon = 'fa-wrench';
-                        text = (t.name || (t.connection === 'remote' ? t.url : 'MCP Client'))
-                            + ' (' + (t.connection === 'remote' ? 'remote' : 'Node-RED') + ', ' + what
-                            + (pinned ? ', ' + pinned + ' always' : '') + (confirmed ? ', ' + confirmed + ' confirmed' : '') + ')';
-                    }
-                    $('<div>').append($('<i class="fa ' + icon + '">'))
-                        .append(document.createTextNode(' ' + text)).appendTo(list);
-                });
-            }
+            const tabs = RED.tabs.create({
+                id: 'ftb-agent-tabs',
+                onchange: function (tab) {
+                    $('#ftb-agent-tabs-content').children().hide();
+                    $('#' + tab.id).show();
+                }
+            });
+            tabs.addTab({ id: 'ftb-agent-tab-general', label: 'General' });
+            tabs.addTab({ id: 'ftb-agent-tab-tools', label: 'Tools' });
+            tabs.addTab({ id: 'ftb-agent-tab-context', label: 'Skills & knowledge' });
+            this._chosenTools = resourceLists(node);
             // A node saved before 0.27.0 has no choice saved, and runs with it on.
             $('#node-input-readResults').prop('checked', node.readResults !== false);
             $('#node-input-input').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str'],
@@ -361,7 +474,12 @@
             };
             $('#node-input-toolSearch').on('change', toggleSearch);
             toggleSearch();
-        }
+        },
+        oneditsave: function () {
+            this.tools = this._chosenTools();
+            delete this._chosenTools;
+        },
+        oneditcancel: function () { delete this._chosenTools; }
     });
 })();
 </script>

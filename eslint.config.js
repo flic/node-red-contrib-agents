@@ -17,6 +17,12 @@ module.exports = [
         rules
     },
     {
+        // UMD: the same file is loaded by the browser in the editor and by require here.
+        files: ['resources/**/*.js'],
+        languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs', globals: { ...globals.node, self: 'readonly' } },
+        rules
+    },
+    {
         files: ['test/**/*.js'],
         languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs', globals: { ...globals.node, ...globals.mocha } },
         rules

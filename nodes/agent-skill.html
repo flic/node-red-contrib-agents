@@ -1,55 +1,100 @@
 <script type="text/html" data-template-name="ftb-agent-skill">
-    <div class="form-row">
-        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
-        <input type="text" id="node-input-name" placeholder="troubleshoot-container">
+    <div class="form-tips" style="max-width:none; margin-bottom:8px;">
+        <small>A whole <code>SKILL.md</code>: <code>name</code> (lowercase letters, digits, hyphens) and <code>description</code> between the <code>---</code> lines, then the steps. The model sees the name and the description, and loads the rest when a task matches.</small>
     </div>
+    <div id="ftb-agent-skill-problem" style="margin-bottom:6px; color:var(--red-ui-text-color-error);"></div>
     <div class="form-row">
-        <label for="node-input-description"><i class="fa fa-info-circle"></i> Use when</label>
-        <textarea id="node-input-description" rows="3" style="width:70%; resize:vertical;"
-            placeholder="A container is unhealthy, restarting or will not start."></textarea>
-    </div>
-    <div class="form-row" style="margin-bottom:0;">
-        <label for="node-input-instructions"><i class="fa fa-file-text-o"></i> Instructions</label>
-    </div>
-    <div class="form-row">
-        <textarea id="node-input-instructions" rows="16" style="width:100%; font-family:monospace; font-size:12px; resize:vertical;"></textarea>
+        <textarea id="node-input-skill" rows="24" spellcheck="false" style="width:100%; resize:vertical; font-family:monospace; font-size:12px;"></textarea>
     </div>
 </script>
 
 <script type="text/html" data-help-name="ftb-agent-skill">
-    <p>Instructions for one kind of task, for the LLM-Agents wired to this node. Wire an agent's
-    <em>tools &amp; skills</em> output (the third) to this node's input, directly or through link
-    nodes and junctions. Nothing is ever sent to it: the wire says which agents have the skill.</p>
-    <p>The agent does not put the instructions in every prompt. The model sees the skill's
-    <strong>Name</strong> and <strong>Use when</strong> in the system prompt and loads the
-    instructions with the tool <code>load_skill</code> when a task matches, so a long procedure costs
-    tokens only in the runs that need it.</p>
+    <p>Instructions for one kind of task, for the LLM-Agents that have chosen this node under
+    <em>Skills</em>. The node has no wires; its dialog says which agents use it, and
+    its status shows for a moment which agent loaded it.</p>
+    <p>The agent does not put the instructions in every prompt. The model sees the skill's name and
+    description in the system prompt and loads the rest with the tool <code>load_skill</code> when a
+    task matches, so a long procedure costs tokens only in the runs that need it.</p>
 
-    <h3>Properties</h3>
+    <h3>SKILL.md</h3>
+    <p>The node holds a whole <code>SKILL.md</code>, as the Skills tab of the MCP Server node does, so one
+    written for another client can be pasted in:</p>
+    <pre>---
+name: troubleshoot-container
+description: A container is unhealthy, restarting or will not start.
+---
+
+# Steps
+
+1. ...</pre>
     <dl class="message-properties">
-        <dt>Name</dt><dd>What the model calls the skill. Short and unique among the skills an agent
-        is wired to; with two of the same name the agent keeps the first.</dd>
-        <dt>Use when</dt><dd>When the skill applies, in one or two sentences. This is all the model
-        has to decide on, so name the situations, not just the subject.</dd>
-        <dt>Instructions</dt><dd>The procedure, as markdown: steps, which tools to use in what
+        <dt>name</dt><dd>What the model calls the skill, and the node's name: 1-64 lowercase letters,
+        digits and hyphens. Two Skill nodes cannot have the same.</dd>
+        <dt>description</dt><dd>When the skill applies, in one or two sentences. This is all the model
+        has to decide on, so name the situations, not just the subject. Put it in quotes if it holds a
+        colon followed by a space.</dd>
+        <dt>The rest</dt><dd>The procedure, as markdown: steps, which tools to use in what
         order, what to check, how to answer. Placeholders are not filled in.</dd>
     </dl>
+    <p>Other fields in the frontmatter are left as they are and not used, and files the skill refers to are not
+    there: a skill with files of its own is served by an MCP server. A text that cannot be used marks the
+    node as not valid; deployed anyway, it is an error in the log and the agents go without the skill.</p>
+    <p>A node saved before 0.33.0, with name, <em>Use when</em> and instructions in fields of their own, works as
+    before. Its dialog shows it as a <code>SKILL.md</code>, and Done saves it as one.</p>
 </script>
 
+<script src="ftb-agents/js-yaml.js"></script>
+<script src="resources/@frtnbach/node-red-contrib-agents/skill-text.js"></script>
 <script type="text/javascript">
-RED.nodes.registerType('ftb-agent-skill', {
-    category: 'AI agents',
-    color: '#d1b3ff',
-    paletteLabel: 'Skill',
-    defaults: {
-        name:         { value: '', required: true },
-        description:  { value: '', required: true },
-        instructions: { value: '' }
-    },
-    inputs: 1,
-    outputs: 0,
-    inputLabels: 'from an LLM-Agent\'s tools & skills output',
-    icon: 'font-awesome/fa-book',
-    label: function () { return this.name || 'Skill'; }
-});
+(function () {
+    // Lacks a name and a description, so it is marked until they are written.
+    const EXAMPLE = '---\nname: \ndescription: \n---\n\n# Steps\n\n1. ...\n';
+    const ready = () => window.jsyaml && window.ftbAgentSkillText;
+
+    RED.nodes.registerType('ftb-agent-skill', {
+        category: 'AI agents',
+        color: '#d1b3ff',
+        paletteLabel: 'Skill',
+        defaults: {
+            // The name in the text, kept here for the label and the agents' lists.
+            name:         { value: '', validate: function (v, opt) { return !RED.ftbAgents || RED.ftbAgents.uniqueName(this, v); } },
+            // Undefined in a node saved before 0.33.0, which has the two fields below.
+            skill:        { value: '', validate: function (v, opt) {
+                if (v === undefined) return !!(this.name && this.description);
+                if (!ready()) return true;
+                const problem = window.ftbAgentSkillText.problem(v, window.jsyaml);
+                return problem ? 'SKILL.md: ' + problem : true;
+            } },
+            // Listed so that the editor keeps them until the node is saved as a SKILL.md.
+            description:  { value: undefined },
+            instructions: { value: undefined }
+        },
+        inputs: 0,
+        outputs: 0,
+        agentResource: 'skill',
+        icon: 'font-awesome/fa-book',
+        label: function () { return this.name || 'Skill'; },
+        oneditprepare: function () {
+            const node = this;
+            const skill = $('#node-input-skill');
+            if (node.skill === undefined && ready()) skill.val(window.ftbAgentSkillText.compose(node, window.jsyaml));
+            else if (!skill.val().trim()) skill.val(EXAMPLE);
+            const check = () => {
+                const text = skill.val();
+                let valid = node._def.defaults.skill.validate.call(node, text, {});
+                if (valid === true && ready()) valid = node._def.defaults.name.validate.call(node, window.ftbAgentSkillText.nameOf(text), {});
+                $('#ftb-agent-skill-problem').text(valid === true ? '' : valid);
+            };
+            skill.on('input', () => { skill.trigger('change'); check(); });
+            check();
+            if (RED.ftbAgents) RED.ftbAgents.showUsedBy(node);
+        },
+        oneditsave: function () {
+            if (!ready()) return;
+            this.name = window.ftbAgentSkillText.nameOf($('#node-input-skill').val());
+            this.description = undefined;
+            this.instructions = undefined;
+        }
+    });
+})();
 </script>

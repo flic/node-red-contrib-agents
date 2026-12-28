@@ -1,10 +1,10 @@
 # @frtnbach/node-red-contrib-agents
 
 LLM agents as Node-RED nodes. An agent node takes a question, runs the model → tools → model loop
-until the model answers, and sends the answer on. The agent's third output is wired to what it may
-use: **MCP Client** nodes — remote MCP servers, or the MCP servers deployed in the same Node-RED,
-each with a list of approved tools — and **Skill** nodes, instructions the model loads when a task
-needs them. **Conversation In** and **Conversation Out** around them make a source a conversation:
+until the model answers, and sends the answer on. What it may use is chosen in its dialog:
+**MCP Client** nodes — remote MCP servers, or the MCP servers deployed in the same Node-RED,
+each with a list of approved tools — **Skill** nodes, instructions the model loads when a task
+needs them, and **Knowledge** nodes, text it always has. **Conversation In** and **Conversation Out** around them make a source a conversation:
 one turn at a time per thread, sessions, and memory in the context store.
 
 The package has no runtime dependencies. There are no vendor SDKs and no LangChain: the model
@@ -36,9 +36,10 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
     environment variable; in a credential, `${NAME}` is replaced by the environment variable `NAME`
     (`Bearer ${MCP_KEY}`). The list is stored as the node's credential, never in the flow. Or
     **OAuth** with an agent identity, the server's own or the asking agent's, or as a person (below).
-- **MCP Client** (`ftb-agent-mcp`): the tools of one MCP server, for the agents wired to its input.
-  Nothing is sent to it; the wire is the configuration. Its **Server** is an MCP server node
-  (required since 0.19.0).
+- **MCP Client** (`ftb-agent-mcp`): the tools of one MCP server, for the agents that have chosen it.
+  Its **Server** is an MCP server node (required since 0.19.0).
+  - **Output, events** (0.30.0): the server's state when it changes (`ok`, `login`, `error`), new tools
+    to review, and each call an agent makes, by `msg.topic` `server`, `tools` and `call` (below).
   - **Tools**: the approved ones only (default), or all. **Always**: shown to the model even when
     the agent uses tool search; checked from the start for tools the server marks with
     `_meta["anthropic/alwaysLoad"]` (0.26.0). **Confirm**: a person approves each call first (below).
@@ -51,12 +52,12 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
 - **Agent identity** (`ftb-agent-identity`, config): the agent's own OAuth client — issuer, client
   id and secret (credentials, `${NAME}` allowed) — for MCP Clients with *Auth: OAuth*. One per
   agent, so each agent's access is granted on its own.
-- **Skill** (`ftb-agent-skill`): a name, when to use it, and instructions in markdown, for the
-  agents wired to its input. The model sees the name and *Use when*, and loads the instructions with
-  the tool `load_skill` when a task matches.
-- **Knowledge** (`ftb-agent-knowledge`): text the agents wired to its input always have in the
-  system prompt — written in the node, or read from a flow or global variable that another flow
-  keeps up to date.
+- **Skill** (`ftb-agent-skill`): a whole `SKILL.md`, for the agents that have chosen it. The model sees
+  the name and description in its frontmatter, and loads the rest with the tool `load_skill` when a task
+  matches.
+- **Knowledge** (`ftb-agent-knowledge`): text the agents that have chosen it always have in the
+  system prompt — written in the node, sent to its input by a flow (0.30.0), or read from a flow or
+  global variable.
 - **Dispatcher** (`ftb-agent-dispatcher`): a switch whose choice a model makes — one output per
   route, wired to the agent that handles it, and one for the *generalist*, the switch node's *otherwise*. It
   never writes an answer, and keeps the question until an agent has answered it. Two modes (0.23.0):
@@ -84,8 +85,7 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
     out node can show the lines while the agent works (spectrum's Spectrum Out: *Status lines*).
     Ask for the line in the channel's instruction, for example "When you call tools, write a
     short line about what you are doing."
-  - Output 3, *tools & skills*, is never sent on. Wire it to MCP Client, Skill and Knowledge nodes.
-  - Output 4, *approval*, sends a request for each call that waits for a person (below).
+  - Output 3, *approval*, sends a request for each call that waits for a person (below).
 
 ## Quick start: an agent behind LiteLLM's MCP gateway
 
@@ -104,7 +104,7 @@ Requires Node-RED 4.0 or later on Node.js 22 or later.
 3. **Agent:**
    - The model.
    - The instructions.
-   - Wire the agent's third output (*tools & skills*) to the MCP Client's input.
+   - Add the MCP Client on the tab *Tools*.
 4. **Expose the agent as an MCP tool** with nodes from node-red-contrib-mcp-server:
    - **MCP In:**
      - parameters `{ "question": string, "session": string }`;
@@ -254,37 +254,65 @@ granted as user access.
 
 ### Tools and skills
 
-**Wired from the agent.** The agent's third output, *tools & skills*, is wired to the MCP Client and
-Skill nodes it may use — directly, or through link nodes (link out → link in, across tabs too) and
-junctions. A wire through any other node does not count, so a tool node behind a switch is not a
-tool of the agent, and neither is one wired to the answer output. Nothing is ever sent on the
-output. The agent reads its wiring from the deployed configuration on every run, so redeploying a
-tool node alone ("modified nodes") is enough. Wiring is read rather than announced: a message sent
-at start-up to a node not yet created is dropped without an error, and a modified-nodes deploy
-restarts only what changed. A tool node and an agent in the same subflow work; a wire across a
-subflow boundary does not.
+**Chosen in the agent (0.30.0).** The agent's dialog has three lists — *Tools* (MCP Client nodes),
+*Skills* and *Knowledge*, on the tabs *Tools* and *Skills & knowledge* — where the button under each adds a row and the row chooses a node, on any tab
+(0.31.0; 0.30.0 had one list with every node in it). Two nodes of the same type cannot have the same
+name: the editor marks both as not valid. The nodes stay on a tab, beside the agents or on one of their own, where they show their
+status. A wire in Node-RED carries a message, and none was ever sent between the two; what is drawn is
+now the messages only. The relation shows in other ways:
+- selecting an agent on the canvas highlights what it uses, and selecting one of those nodes its agents;
+- the dialog of each of those nodes says *Used by*;
+- while a run lasts, the status of the node it uses says so: `Hemmet: control_device`.
 
-Several agents can be wired to one MCP Client, and an agent can be wired to several. Two tools with
+The chosen nodes are looked up on every run, so redeploying a tool node alone ("modified nodes") is
+enough. A deleted one marks the agent as not valid, and the agent runs without it with a warning in
+`msg.agent.warnings`; a disabled one is left out in silence. The list follows along when nodes are
+copied or imported. In a subflow, the agent finds the nodes of its own instance.
+
+*Breaking in 0.30.0:* until then the choice was wires from a third output, *tools & skills*, which is
+gone; *approval* moved from output 4 to 3. An agent saved before has no list: it says so in its status,
+runs without tools and sends nothing on the approval output, until its tools are chosen and it is
+deployed. Wires to MCP Client and Skill nodes, which have no input any more, can be deleted.
+
+Several agents can choose one MCP Client, and an agent can choose several. Two tools with
 the same name are offered as `name` and `name_2`, with a warning.
 
-**Skills.** A Skill node is instructions for one kind of task: a name, *Use when* (one or two
-sentences on when it applies), and the instructions in markdown. The instructions are not sent on
-every call. A section after the agent's instructions lists each wired skill's name and *Use when*,
+**Skills.** A Skill node is instructions for one kind of task, as a whole `SKILL.md` (0.33.0) that can be
+pasted in: `name` and `description` (one or two sentences on when it applies) in the frontmatter, then the
+instructions in markdown. The rules are those of the Skills tab of the MCP Server node, and the editor says
+what is wrong while the text is written. The node takes its name from the text. The instructions are not sent
+on every call. A section after the agent's instructions lists each chosen skill's name and description,
 and the model gets one tool, `load_skill`, that answers a skill's instructions. A long procedure
-then costs tokens only in the runs that need it. Two skills with the same name: the first is kept,
-with a warning. Placeholders are not filled in in a skill. Skills have no tools of their own yet;
-the agent's tools are the ones wired to it.
+then costs tokens only in the runs that need it. A skill saved before 0.33.0, in three fields, works as
+before and becomes a `SKILL.md` when its dialog is saved. Placeholders are not filled in in a skill. Skills have no tools of their own yet;
+the agent's tools are the ones chosen in it.
+
+**Events from an MCP Client (0.30.0).** Its output tells the flow what happens, so that something can be
+done about it: a notification when a person's login has run out, a log of every write to one server.
+`msg.payload` has the names `client` and `server`, and by `msg.topic`:
+
+| topic | when | payload |
+|---|---|---|
+| `server` | the state changed | `state` `ok`, `login` or `error`; `previous`; `reason`; `person`; `agent` |
+| `tools` | tools nobody has approved or left out were added | `unreviewed`: their names |
+| `call` | an agent called a tool | `agent`, `caller`, `tool`, `args`, `ok`, `error`, `chars`, `ms`; and `msg.correlationId` |
+
+The state is noticed when the flows start and when an agent uses the server; nothing polls it. A state
+is told once, also across deploys, and a server that works from the start is not news. The tool's
+answer is never sent, only its length, as in the Trace node, but `args` are what the model wrote and may
+be personal.
 
 **Knowledge.** A Knowledge node is what the agent should always know: the people it serves, the
 home, the platform. Where a skill is loaded when a task needs it, knowledge is in every system
 prompt, right after the agent's instructions under a heading with the node's name, before
-`msg.context` and the list of skills. The text is written in the node, or read from a **flow or
+`msg.context` and the list of skills. The text is written in the node; **sent to it** (0.30.0) as
+`msg.payload`, and kept in the context store chosen under *Keep in*; or read from a **flow or
 global variable** (the flow variable of the node's own tab; in the context store chosen next to it)
 on every run, so a separate flow can keep it current — on a
 schedule, from a memory service — and a new value reaches the next run without a deploy. A string
 is used as it is, anything else as JSON. Text over *Max chars* (20000) is cut, an empty block is
 left out, and two nodes with the same name keep the first; all three with a warning. The node's
-status shows the length the last run got. The agent only reads knowledge: it is a view of
+status shows its length. The agent only reads knowledge: it is a view of
 knowledge kept elsewhere, not a notebook the model writes in. Use a persistent context store, so
 the knowledge is there after a restart before the flow that fills it has run.
 
@@ -333,7 +361,7 @@ the server has.
 this Node-RED, or remote with its URL, credential and timeout — and the connections to it. An MCP
 Client keeps only what is its own: the approved tools, *always* and *confirm*, the prefix and the
 instructions. Agents that need different tools from one server then each get their own small MCP
-Client, wired next to them, instead of sharing one node with long wires across the tab. Headers and
+Client. Headers and
 a person's login belong to the server. With OAuth as an agent identity, the server node chooses
 whose:
 - **the identity of the agent that asks:** the LLM-Agent's *Identity* (an optional field). Each
@@ -438,7 +466,7 @@ An answer that reaches the wrong Conversation Out does not close its turn, and t
 for *Turn timeout*.
 
 **Without Conversation In** an agent runs without history: a scheduled flow can call it directly,
-and a call that needs confirmation is refused unless output 4 is wired (below).
+and a call that needs confirmation is refused unless output 3 is wired (below).
 
 ### Confirmation before a call
 
@@ -450,7 +478,7 @@ MCP Client is never called on the model's word alone:
 1. The model calls it. The other calls of that round run; this one waits.
 2. The node writes the request itself — tool, server, the exact arguments — from the call, not
    from the model's text.
-3. **Through the flow:** with output 4 wired, the request goes out there as `msg.approval`
+3. **Through the flow:** with output 3 wired, the request goes out there as `msg.approval`
    (`{ id, agent, user, session, calls, text, expiresAt }`), and the run waits up to *Wait for the
    flow* (60 s) for the message to come back with `msg.approval.approved` set. A notification with
    buttons, a dashboard, or two inject nodes can answer. The run's timeout is paused meanwhile.
@@ -464,7 +492,7 @@ MCP Client is never called on the model's word alone:
 
 The model goes on after the call with its result, or with "Not approved by the user". Calls waiting
 in one round are approved together. A delegated task, and an agent with neither a conversation nor
-output 4 wired, refuse such calls, since nobody could approve them; the model is told to say what it
+output 3 wired, refuse such calls, since nobody could approve them; the model is told to say what it
 would have done. Behind a Dispatcher, an approving message goes straight to the agent that asked,
 without a model call; any other message cancels the waiting call. A flow that approves after the
 conversation answered gets the answer on output 1 with the message the question came with, so
@@ -591,8 +619,8 @@ the person said next. It hears every tab, keeps nothing, and without one deploye
   to ask.
 - **A person's login with authorization code and a callback** (and dynamic client registration),
   for authorization servers without device authorization. Device code is in.
-- **Skills from SKILL.md files, and tools per skill** (offered only once the skill is loaded).
-  Skill nodes hold their text themselves for now.
+- **Files beside a Skill node's `SKILL.md`, and tools per skill** (offered only once the skill is loaded).
+  A skill with files is served by an MCP server for now.
 - **Streaming** of the answer.
 
 ## Caveats

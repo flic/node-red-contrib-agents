@@ -69,7 +69,9 @@
         },
         "x": 660,
         "y": 220,
-        "wires": [],
+        "wires": [
+            []
+        ],
         "server": "ex_gw_server"
     },
     {
@@ -117,9 +119,10 @@
             [
                 "ex_progress"
             ],
-            [
-                "ex_gw"
-            ]
+            []
+        ],
+        "tools": [
+            "ex_gw"
         ]
     },
     {
