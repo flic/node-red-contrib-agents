@@ -462,6 +462,8 @@
             tabs.addTab({ id: 'ftb-agent-tab-tools', label: 'Tools' });
             tabs.addTab({ id: 'ftb-agent-tab-context', label: 'Skills & knowledge' });
             this._chosenTools = resourceLists(node);
+            // A node saved before the field existed runs with it on: show that, or Done would turn it off.
+            if (node.prefixTime === undefined) $('#node-input-prefixTime').prop('checked', true);
             // A node saved before 0.27.0 has no choice saved, and runs with it on.
             $('#node-input-readResults').prop('checked', node.readResults !== false);
             $('#node-input-input').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str'],
