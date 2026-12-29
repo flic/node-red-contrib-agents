@@ -444,8 +444,8 @@ source ─▶ [Conversation In] ─▶ [Dispatcher] ─▶ [agents] ─▶ [Conv
   session. *Reset with* (`^/nystart$`, say) starts over, memory and all.
 - **Memory**: questions and final answers, per caller and session, in a SQLite database that all
   Conversation nodes share: `.ftb-agents-conversations.db` in Node-RED's user directory, readable by
-  its user only and made with the SQLite built into Node. Before 0.35.0 they were in global context; those
-  are moved at the first start and removed from there. The turn leaves Conversation In with the
+  its user only and made with the SQLite built into Node. Before 0.35.0 they were in global context; 0.35.0 moves
+  them at its first start, later versions leave them there and start anew. The turn leaves Conversation In with the
   history in `msg.conversation`; dispatchers and agents read it, and Conversation Out writes the
   turn once, whoever answered: an agent, or a dispatcher's answer output. Each turn carries its
   Conversation (`msg.conversation.source`, 0.24.0), and a Conversation Out passes over turns of another

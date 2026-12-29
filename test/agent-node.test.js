@@ -238,23 +238,17 @@ describe('ftb-agent node', function () {
         c.stop();
     });
 
-    it('moves the conversations from global context to the database once, and leaves the other variables', async function () {
+    it('goes on with the conversation after a restart, and leaves global context alone', async function () {
         const m = model(req => ({ role: 'assistant', content: 'answer ' + req.messages.length }));
         const RED = red({ model1: m });
         const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
-        RED.globalData.set('ftb-agents:conversation:alice:s', { updated: Date.now(), messages: [{ role: 'user', content: 'before' }, { role: 'assistant', content: 'yes' }] });
-        RED.globalData.set('ftb-agents:session:alice:s', { startedAt: 1, lastAt: Date.now(), day: 'd' });
-        RED.globalData.set('schema', { jobs: [] });
         const c = conversation(RED, {});
-        const out = await c.done((await run(node, await c.say({ payload: 'after', sessionId: 's', jwtClaims: { sub: 'alice' } }))).msg);
-        assert.deepStrictEqual(m.seen[0].messages.map(x => x.content), ['x', 'before', 'yes', 'after']);
-        assert.strictEqual(out.conversation.isNew, false);
-        assert.deepStrictEqual([...RED.globalData.keys()], ['schema']);
-        assert.strictEqual(RED.kept('ftb-agents:conversation:alice:s').messages.length, 4);
+        await c.done((await run(node, await c.say({ payload: 'before', sessionId: 's', jwtClaims: { sub: 'alice' } }))).msg);
         c.stop();
-        // After a restart.
         const again = conversation(RED, {});
-        assert.strictEqual((await again.say({ payload: 'more', sessionId: 's', jwtClaims: { sub: 'alice' } })).conversation.history.length, 4);
+        const turn = await again.say({ payload: 'after', sessionId: 's', jwtClaims: { sub: 'alice' } });
+        assert.deepStrictEqual([turn.conversation.isNew, turn.conversation.history.map(x => x.content)], [false, ['before', 'answer 2']]);
+        assert.strictEqual(RED.globalData.size, 0);
         again.stop();
     });
 

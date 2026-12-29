@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { createConversationStore, takeOver, FILE } = require('../lib/conversation-store');
+const { createConversationStore, FILE } = require('../lib/conversation-store');
 
 describe('lib/conversation-store', function () {
     let dir;
@@ -48,18 +48,5 @@ describe('lib/conversation-store', function () {
         await a.set('k', 1);
         assert.strictEqual(await a.get('k'), 1);
         a.close();
-    });
-
-    it('takes over from a context: only its own keys, never over what is there, removed only when written', async function () {
-        const data = new Map([['p:a', 1], ['p:b', 2], ['other', 3]]);
-        const context = { keys: async () => [...data.keys()], get: async k => data.get(k),
-            set: async (k, v) => { if (v === undefined) data.delete(k); else data.set(k, v); } };
-        const s = createConversationStore(dir);
-        await s.set('p:b', 'newer');
-        await assert.rejects(takeOver(context, { add: async () => { throw new Error('full'); } }, ['p:']), /full/);
-        assert.strictEqual(data.size, 3);
-        assert.strictEqual(await takeOver(context, s, ['p:']), 2);
-        assert.deepStrictEqual([await s.get('p:a'), await s.get('p:b'), [...data.keys()]], [1, 'newer', ['other']]);
-        s.close();
     });
 });
