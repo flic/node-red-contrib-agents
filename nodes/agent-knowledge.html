@@ -108,7 +108,7 @@ RED.nodes.registerType('ftb-agent-knowledge', {
         $('#node-input-key').typedInput({ default: 'global', types: ['flow', 'global'], typeField: '#node-input-keyType' });
         if (this.input === undefined) $('#node-input-input').val('payload');
         $('#node-input-input').typedInput({ default: 'msg', types: ['msg'] });
-        // The context stores from settings.js, as in the Conversation node.
+        // The context stores from settings.js.
         const stores = (RED.settings.context && RED.settings.context.stores) || ['default'];
         const store = $('#node-input-store');
         stores.forEach(st => $('<option>').val(st).text(st).appendTo(store));

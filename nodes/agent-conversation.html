@@ -16,10 +16,6 @@
         <label for="node-config-input-memory" style="width:auto;">questions and answers, per caller and session</label>
     </div>
     <div class="form-row ftb-conv-memory">
-        <label for="node-config-input-memoryStore">&nbsp;&nbsp;Context store</label>
-        <select id="node-config-input-memoryStore" style="width:70%"></select>
-    </div>
-    <div class="form-row ftb-conv-memory">
         <label for="node-config-input-maxTurns">&nbsp;&nbsp;Turns kept</label>
         <input type="text" id="node-config-input-maxTurns" style="width:60px">
         <label for="node-config-input-ttlHours" style="width:auto; margin-left:12px;">Forget after (h)</label>
@@ -123,13 +119,11 @@
     reset answer, which has a field of its own.</p>
 
     <h3>Memory</h3>
-    <p>Questions and final answers, per caller and session, in global context under
-    <code>ftb-agents:conversation:&lt;caller&gt;:&lt;session&gt;</code>
-    in the chosen <strong>Context store</strong> — the key agents with shared memory used before
-    0.9.0, so those conversations go on. A turn leaves Conversation In with the history; dispatchers
+    <p>Questions and final answers, per caller and session, in a SQLite database that all
+    Conversation nodes share: <code>.ftb-agents-conversations.db</code> in Node-RED's user directory. It
+    survives a restart. A turn leaves Conversation In with the history; dispatchers
     and agents read it, and Conversation Out writes the turn once, whoever answered. Also kept: the
-    tools tool search loaded, per agent, and a call waiting for approval. Use a persistent store
-    (<code>localfilesystem</code>) for memory that survives a restart. Off: the turns, sessions and
+    tools tool search loaded, per agent, and a call waiting for approval. Off: the turns, sessions and
     notes work as before, and nothing is remembered — for an agent outside Node-RED with a memory
     of its own.</p>
 
@@ -151,7 +145,6 @@
             caller:       { value: 'jwtClaims.sub' },
             callerType:   { value: 'msg' },
             memory:       { value: true },
-            memoryStore:  { value: '' },
             maxTurns:     { value: '20', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             ttlHours:     { value: '168', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             idleMinutes:  { value: '0', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
@@ -178,12 +171,6 @@
             };
             $('#node-config-input-memory, #node-config-input-protocol').on('change', toggle);
             toggle();
-            // The context stores from settings.js, as in the agents' other nodes.
-            const stores = (RED.settings.context && RED.settings.context.stores) || ['default'];
-            const storeSelect = $('#node-config-input-memoryStore');
-            stores.forEach(st => $('<option>').val(st).text(st).appendTo(storeSelect));
-            storeSelect.val(stores.includes(node.memoryStore) ? node.memoryStore
-                : ((RED.settings.context && RED.settings.context.default) || stores[0]));
         }
     });
 })();

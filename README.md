@@ -5,7 +5,7 @@ until the model answers, and sends the answer on. What it may use is chosen in i
 **MCP Client** nodes — remote MCP servers, or the MCP servers deployed in the same Node-RED,
 each with a list of approved tools — **Skill** nodes, instructions the model loads when a task
 needs them, and **Knowledge** nodes, text it always has. **Conversation In** and **Conversation Out** around them make a source a conversation:
-one turn at a time per thread, sessions, and memory in the context store.
+one turn at a time per thread, sessions, and memory in a SQLite database.
 
 There are no vendor SDKs and no LangChain (the runtime dependencies are a YAML reader and, for the Trace
 node, OpenTelemetry's own libraries): the model
@@ -442,17 +442,17 @@ source ─▶ [Conversation In] ─▶ [Dispatcher] ─▶ [agents] ─▶ [Conv
   where every call needs its own answer.
 - **New session** after silence and at the day's change, if set; without either a thread is one
   session. *Reset with* (`^/nystart$`, say) starts over, memory and all.
-- **Memory**: questions and final answers, per caller and session, in global
-  context under `ftb-agents:conversation:<caller>:<session>` in the chosen store — the key shared
-  memory used before 0.9.0, so those conversations go on. The turn leaves Conversation In with the
+- **Memory**: questions and final answers, per caller and session, in a SQLite database that all
+  Conversation nodes share: `.ftb-agents-conversations.db` in Node-RED's user directory, readable by
+  its user only and made with the SQLite built into Node. Before 0.35.0 they were in global context; those
+  are moved at the first start and removed from there. The turn leaves Conversation In with the
   history in `msg.conversation`; dispatchers and agents read it, and Conversation Out writes the
   turn once, whoever answered: an agent, or a dispatcher's answer output. Each turn carries its
   Conversation (`msg.conversation.source`, 0.24.0), and a Conversation Out passes over turns of another
   one and messages with no turn — so a dispatcher's answer output can be wired to the Conversation Out
   of every channel without a switch. Also kept: the tools tool search loaded, per agent, and a call waiting for approval.
   **Turns kept** limits the window, **Forget after** removes sessions nobody has used, and history
-  broken by a crash in the middle of a turn is repaired. Use a persistent store
-  (`localfilesystem`). Memory can be off, for an agent outside Node-RED with a memory of its own.
+  broken by a crash in the middle of a turn is repaired. Memory can be off, for an agent outside Node-RED with a memory of its own.
 - **Instruction** (on Conversation In): what the agent should know about the channel — plain text,
   short answers — in `msg.context` with every turn.
 - **Notes**: a message with `topic` `note` starts no turn. Its text was sent to the person without

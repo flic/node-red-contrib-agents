@@ -4,19 +4,31 @@
 // It holds the turns in progress and the memory (lib/conversation.js); dispatchers and agents only
 // read the memory, from msg.conversation.
 //
-// The memory is in global context under ftb-agents:conversation:<caller>:<session>, the key agents
-// with "shared conversation" memory used before 0.9.0 (the caller was always msg.jwtClaims.sub, still
-// the default), so a conversation from before goes on. Who the caller is, is set here and not on
+// The memory is in a SQLite database that all Conversation nodes share (0.35.0,
+// lib/conversation-store.js), under the caller and the session. What was in global context before is
+// moved there at the first start. Who the caller is (msg.jwtClaims.sub by default) is set here and not on
 // Conversation In: every Conversation In of one conversation must read it the same way, or one person
 // gets two memories.
 
-const { createConversation } = require('../lib/conversation');
+const { createConversation, SHARED_PREFIX, SESSION_PREFIX } = require('../lib/conversation');
+const { createConversationStore, takeOver } = require('../lib/conversation-store');
 const { contextStore } = require('../lib/context-store');
 const { RESET, NOTES, PROTOCOL } = require('../lib/conversation-text');
 
 const num = (v, dflt) => v === '' || v === undefined || v === null || isNaN(Number(v)) ? dflt : Number(v);
 
 module.exports = function (RED) {
+    // One move per context store, whichever node asks first: the others wait for it.
+    const moves = new Map();
+    function moved(node, name, store) {
+        if (!moves.has(name)) {
+            moves.set(name, takeOver(contextStore(node.context().global, name), store, [SHARED_PREFIX, SESSION_PREFIX]).then(
+                n => { if (n) node.log('Moved ' + n + ' conversation entries from global context to ' + store.file); },
+                e => { moves.delete(name); node.error('The conversations are not all moved from global context: ' + e.message); }));
+        }
+        return moves.get(name);
+    }
+
     function Conversation(config) {
         RED.nodes.createNode(this, config);
         const node = this;
@@ -43,8 +55,15 @@ module.exports = function (RED) {
             }
         }
 
+        const db = createConversationStore(RED.settings.userDir);
+        // memoryStore: the context store a node saved before 0.35.0 had chosen.
+        const ready = moved(node, config.memoryStore || '', db);
         node.engine = createConversation({
-            store: contextStore(node.context().global, config.memoryStore),
+            store: {
+                get: async key => { await ready; return db.get(key); },
+                set: async (key, value) => { await ready; return db.set(key, value); },
+                keys: async () => { await ready; return db.keys(); }
+            },
             memory: node.memoryOn,
             maxTurns: num(config.maxTurns, 20),
             ttlMs: num(config.ttlHours, 168) * 3600 * 1000,
@@ -67,6 +86,7 @@ module.exports = function (RED) {
             clearInterval(pruneTimer);
             clearTimeout(firstPrune);
             node.engine.stop();
+            db.close();
         });
     }
 

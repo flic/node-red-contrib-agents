@@ -4,11 +4,15 @@
 // output — which no unit test of the lib modules can see.
 
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
 const { EventEmitter } = require('node:events');
 // A tool that does not say where it reaches counts as the open world (MCP's default), so its answer
 // reaches the model behind this note.
 const { OPEN_WORLD_NOTE } = require('../lib/agent-loop');
+const { createConversationStore } = require('../lib/conversation-store');
 
 const AGENT = path.join(__dirname, '..', 'nodes', 'agent.js');
 const AGENT_MCP = path.join(__dirname, '..', 'nodes', 'agent-mcp.js');
@@ -31,8 +35,11 @@ function makeRED(nodes, configs) {
     });
     const globalData = new Map();
     const flowData = new Map();
+    const dir = userDir();
     return {
         types,
+        settings: { userDir: dir },
+        kept: key => keptIn(dir, key),
         events: new EventEmitter(),
         httpAdmin: { get: () => {}, post: () => {}, delete: () => {} },
         log: { warn: () => {} },
@@ -76,6 +83,23 @@ function makeRED(nodes, configs) {
 }
 
 const red = makeRED;
+
+// Node-RED's user directory, with the conversations' database: one per RED, removed after the tests.
+const userDirs = [];
+function userDir() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ftb-agents-'));
+    userDirs.push(dir);
+    return dir;
+}
+after(() => { for (const d of userDirs) fs.rmSync(d, { recursive: true, force: true }); });
+// What the database holds under a key.
+function keptIn(dir, key) {
+    const db = new DatabaseSync(path.join(dir, '.ftb-agents-conversations.db'), { readOnly: true });
+    try {
+        const row = db.prepare('SELECT value FROM entry WHERE key = ?').get(key);
+        return row && JSON.parse(row.value);
+    } finally { db.close(); }
+}
 
 const CONVERSATION = ['agent-conversation', 'agent-conversation-in', 'agent-conversation-out']
     .map(f => path.join(__dirname, '..', 'nodes', f + '.js'));
@@ -205,12 +229,45 @@ describe('ftb-agent node', function () {
         assert.deepStrictEqual(m.seen[1].messages.map(x => x.content), ['x', 'first', 'answer 2', 'second']);
         assert.deepStrictEqual(m.seen[2].messages.map(x => x.content), ['x', 'intruder']);
         assert.deepStrictEqual(Object.keys(second.conversation), ['id', 'thread', 'caller', 'turn', 'isNew', 'source']);
-        assert.deepStrictEqual(RED.globalData.get('ftb-agents:conversation:alice:s').messages.map(x => x.content),
+        assert.deepStrictEqual(RED.kept('ftb-agents:conversation:alice:s').messages.map(x => x.content),
             ['first', 'answer 2', 'second', 'answer 4']);
         // Without Conversation In: no history, nothing written.
         await run(node, { payload: 'alone', sessionId: 's', jwtClaims: { sub: 'alice' } });
         assert.deepStrictEqual(m.seen[3].messages.map(x => x.content), ['x', 'alone']);
-        assert.strictEqual(RED.globalData.get('ftb-agents:conversation:alice:s').messages.length, 4);
+        assert.strictEqual(RED.kept('ftb-agents:conversation:alice:s').messages.length, 4);
+        c.stop();
+    });
+
+    it('moves the conversations from global context to the database once, and leaves the other variables', async function () {
+        const m = model(req => ({ role: 'assistant', content: 'answer ' + req.messages.length }));
+        const RED = red({ model1: m });
+        const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
+        RED.globalData.set('ftb-agents:conversation:alice:s', { updated: Date.now(), messages: [{ role: 'user', content: 'before' }, { role: 'assistant', content: 'yes' }] });
+        RED.globalData.set('ftb-agents:session:alice:s', { startedAt: 1, lastAt: Date.now(), day: 'd' });
+        RED.globalData.set('schema', { jobs: [] });
+        const c = conversation(RED, {});
+        const out = await c.done((await run(node, await c.say({ payload: 'after', sessionId: 's', jwtClaims: { sub: 'alice' } }))).msg);
+        assert.deepStrictEqual(m.seen[0].messages.map(x => x.content), ['x', 'before', 'yes', 'after']);
+        assert.strictEqual(out.conversation.isNew, false);
+        assert.deepStrictEqual([...RED.globalData.keys()], ['schema']);
+        assert.strictEqual(RED.kept('ftb-agents:conversation:alice:s').messages.length, 4);
+        c.stop();
+        // After a restart.
+        const again = conversation(RED, {});
+        assert.strictEqual((await again.say({ payload: 'more', sessionId: 's', jwtClaims: { sub: 'alice' } })).conversation.history.length, 4);
+        again.stop();
+    });
+
+    it('says so on output 2 when the database cannot be opened, and starts no turn', async function () {
+        const RED = red({});
+        fs.writeFileSync(path.join(RED.settings.userDir, '.ftb-agents-conversations.db'), 'not a database, but long enough to be read as one'.repeat(40));
+        const c = conversation(RED, {});
+        const event = new Promise(resolve => c.cin.on('sent', out => { if (out[1] || out[0]) resolve(out); }));
+        c.cin.emit('input', { payload: 'hi', sessionId: 's' }, () => {}, () => {});
+        const [turn, told] = await event;
+        assert.strictEqual(turn, null);
+        assert.deepStrictEqual([told.topic, told.typing], ['error', false]);
+        assert.match(told.error, /cannot be opened/);
         c.stop();
     });
 
@@ -221,8 +278,8 @@ describe('ftb-agent node', function () {
         const c = conversation(RED, { caller: 'fredrik', callerType: 'str' });
         const out = await c.done((await run(node, await c.say({ payload: 'hi', sessionId: 's', jwtClaims: { sub: 'other' } }))).msg);
         assert.strictEqual(out.conversation.caller, 'fredrik');
-        assert.ok(RED.globalData.get('ftb-agents:conversation:fredrik:s'));
-        assert.strictEqual(RED.globalData.get('ftb-agents:conversation:other:s'), undefined);
+        assert.ok(RED.kept('ftb-agents:conversation:fredrik:s'));
+        assert.strictEqual(RED.kept('ftb-agents:conversation:other:s'), undefined);
         c.stop();
     });
 
@@ -593,7 +650,7 @@ describe('ftb-agent node', function () {
         assert.match(m.seen[0].messages[0].content, /## More tools\n[\s\S]*Tools you can load:\n- Arcane: get_container, container_logs, list_images$/);
         assert.deepStrictEqual(m.seen[2].tools.map(t => t.function.name), ['list_containers', 'container_logs', 'search_tools', 'read_result']);
         assert.deepStrictEqual(msg.agent.toolSearch, { active: true, offered: 4, loaded: ['container_logs'] });
-        assert.deepStrictEqual(RED.globalData.get('ftb-agents:conversation:u:s1').tools, { agent1: ['container_logs'] });
+        assert.deepStrictEqual(RED.kept('ftb-agents:conversation:u:s1').tools, { agent1: ['container_logs'] });
 
         // The next turn in the session starts with container_logs loaded.
         await run(node, await c.say({ payload: 'and now?', sessionId: 's1', jwtClaims: { sub: 'u' } }));
@@ -1075,7 +1132,7 @@ describe('ftb-agent-conversation nodes', function () {
 
         const out = await c.done(Object.assign(turn, { payload: '[reagera: 👍] Tvättmaskinen.' }));
         assert.deepStrictEqual([out.payload, out.reaction, out.spectrum.spaceId], ['Tvättmaskinen.', { emoji: '👍' }, 'sp1']);
-        assert.strictEqual(RED.globalData.get('ftb-agents:conversation:fredrik:sp1').messages[1].content, '[reagera: 👍] Tvättmaskinen.');
+        assert.strictEqual(RED.kept('ftb-agents:conversation:fredrik:sp1').messages[1].content, '[reagera: 👍] Tvättmaskinen.');
         const silent = await c.done(Object.assign({}, out, { payload: 'TYST' }));
         assert.deepStrictEqual([silent.payload, silent.reaction], ['', undefined]);
         // Only its own turns: one of another Conversation, or a message with no turn, is passed over.
@@ -1090,7 +1147,7 @@ describe('ftb-agent-conversation nodes', function () {
         cin.emit('input', chat('/nystart'), () => {}, () => {});
         await new Promise(r => setTimeout(r, 20));
         assert.deepStrictEqual(c.events.slice(-1).map(e => [e.topic, e.payload, e.typing]), [['reset', 'Kontexten är rensad. Nästa meddelande börjar om.', false]]);
-        assert.strictEqual(RED.globalData.get('ftb-agents:conversation:fredrik:sp1'), undefined);
+        assert.strictEqual(RED.kept('ftb-agents:conversation:fredrik:sp1'), undefined);
         c.stop();
     });
 });
@@ -1227,7 +1284,7 @@ describe('ftb-agent confirmation', function () {
         assert.ok(first.agent.pending.id);
         assert.deepStrictEqual(calls, []);
         // nothing written until the turn is done
-        const kept = RED.globalData.get('ftb-agents:conversation:alice:s');
+        const kept = RED.kept('ftb-agents:conversation:alice:s');
         assert.deepStrictEqual([kept.messages, kept.pending.agentId, kept.pending.input], [[], 'agent1', 'restart web']);
 
         const second = await talk(alice('Ja, kör', { _mcpCallId: 'c2' }));
@@ -1237,7 +1294,7 @@ describe('ftb-agent confirmation', function () {
         assert.deepStrictEqual(calls, [['restart', { name: 'web' }]]);
         assert.deepStrictEqual(m.seen[1].messages.map(x => x.role), ['system', 'user', 'assistant', 'tool']);
         assert.strictEqual(m.seen[1].messages[3].content, OPEN_WORLD_NOTE + 'restart ok');
-        const entry = RED.globalData.get('ftb-agents:conversation:alice:s');
+        const entry = RED.kept('ftb-agents:conversation:alice:s');
         assert.deepStrictEqual(entry.messages.map(x => x.content), ['restart web', 'Restarted.']);
         assert.strictEqual(entry.pending, undefined);
     });
@@ -1255,7 +1312,7 @@ describe('ftb-agent confirmation', function () {
         const second = await talk(alice('👍🏻'));
         assert.strictEqual(second.payload, 'Restarted.');
         assert.deepStrictEqual(calls, [['restart', { name: 'web' }]]);
-        assert.deepStrictEqual(RED.globalData.get('ftb-agents:conversation:alice:s').messages.map(x => x.content), ['restart web', 'Restarted.']);
+        assert.deepStrictEqual(RED.kept('ftb-agents:conversation:alice:s').messages.map(x => x.content), ['restart web', 'Restarted.']);
     });
 
     it('cancels the waiting call on any other message, notes it, and answers that message', async function () {
@@ -1267,7 +1324,7 @@ describe('ftb-agent confirmation', function () {
         assert.deepStrictEqual(calls, []);
         assert.deepStrictEqual(m.seen[1].messages.slice(1).map(x => x.content), ['restart web',
             '[Not done: restart (Arcane) {"name":"web"} — the user did not approve it.]', 'nej, låt bli']);
-        assert.deepStrictEqual(RED.globalData.get('ftb-agents:conversation:alice:s').messages.map(x => x.content), ['restart web',
+        assert.deepStrictEqual(RED.kept('ftb-agents:conversation:alice:s').messages.map(x => x.content), ['restart web',
             '[Not done: restart (Arcane) {"name":"web"} — the user did not approve it.]', 'nej, låt bli', 'Fine, I left it.']);
     });
 
@@ -1278,13 +1335,16 @@ describe('ftb-agent confirmation', function () {
         await talk({ payload: 'ja', sessionId: 's', jwtClaims: { sub: 'mallory' } });
         assert.deepStrictEqual(calls, []);
         assert.deepStrictEqual(m.seen[1].messages.slice(1).map(x => x.content), ['ja']);
-        const entry = RED.globalData.get('ftb-agents:conversation:alice:s');
+        const entry = RED.kept('ftb-agents:conversation:alice:s');
         assert.ok(entry.pending);
         entry.pending.expiresAt = Date.now() - 1;
+        const edit = createConversationStore(RED.settings.userDir);
+        await edit.set('ftb-agents:conversation:alice:s', entry);
+        edit.close();
         await talk(alice('ja'));
         assert.deepStrictEqual(calls, []);
         assert.match(m.seen[2].messages[2].content, /the approval request expired/);
-        assert.strictEqual(RED.globalData.get('ftb-agents:conversation:alice:s').pending, undefined);
+        assert.strictEqual(RED.kept('ftb-agents:conversation:alice:s').pending, undefined);
     });
 
     it('asks the flow on output 3 and goes on with its answer, the caller waiting', async function () {
@@ -1319,7 +1379,7 @@ describe('ftb-agent confirmation', function () {
         assert.deepStrictEqual([late.sessionId, late.spectrum.spaceId, late._mcpCallId, late.approval], ['s', 'sp', undefined, undefined]);
         assert.deepStrictEqual(calls, [['restart', { name: 'web' }]]);
         await c.done(late);
-        const entry = RED.globalData.get('ftb-agents:conversation:alice:s');
+        const entry = RED.kept('ftb-agents:conversation:alice:s');
         assert.deepStrictEqual([entry.messages.map(x => x.content), entry.pending], [['restart web', 'Restarted later.'], undefined]);
     });
 
@@ -1361,7 +1421,7 @@ describe('ftb-agent confirmation', function () {
         assert.match(dm.seen[0].messages.at(-2).content, /^\[Not done: restart/);
         await back(dout, Object.assign({}, other, { payload: 'Something else, then.' }));
         await c.done(sentOn(out, 0).at(-1));
-        const entry = RED.globalData.get('ftb-agents:conversation:alice:s');
+        const entry = RED.kept('ftb-agents:conversation:alice:s');
         assert.strictEqual(entry.pending, undefined);
         assert.deepStrictEqual(entry.messages.map(x => x.content).slice(-4), ['restart web again',
             '[Not done: restart (Arcane) {"name":"web"} — the user did not approve it.]', 'what else?', 'Something else, then.']);
