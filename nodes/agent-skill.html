@@ -11,7 +11,7 @@
 <script type="text/html" data-help-name="ftb-agent-skill">
     <p>Instructions for one kind of task, for the LLM-Agents that have chosen this node under
     <em>Skills</em>. The node has no wires; its dialog says which agents use it, and
-    its status shows for a moment which agent loaded it.</p>
+    its status shows for a moment which agent loaded it. It is grey when no agent has chosen the node.</p>
     <p>The agent does not put the instructions in every prompt. The model sees the skill's name and
     description in the system prompt and loads the rest with the tool <code>load_skill</code> when a
     task matches, so a long procedure costs tokens only in the runs that need it.</p>

@@ -4,16 +4,18 @@ const { EventEmitter } = require('events');
 const yaml = require('js-yaml');
 const { read, compose, nameOf } = require('../resources/skill-text');
 
-function make(config) {
+function make(config, configs = []) {
+    const events = new EventEmitter();
     let ctor;
     const errors = [];
-    require('../nodes/agent-skill')({ nodes: { createNode(n) {
+    require('../nodes/agent-skill')({ events, nodes: { eachNode: cb => configs.forEach(cb), createNode(n, c) {
+        n.id = c.id;
         n.status = s => { n._status = s; };
         n.error = e => errors.push(e);
     }, registerType: (t, f) => { ctor = f; } } });
     const n = new EventEmitter();
     ctor.call(n, { id: 's', ...config });
-    return { n, errors, skill: () => { const s = n.agentSkill({ agent: 'Bob' }); if (!s) return s; const { onLoad, ...rest } = s; assert.strictEqual(typeof onLoad, 'function'); return rest; } };
+    return { n, errors, events, skill: () => { const s = n.agentSkill({ agent: 'Bob' }); if (!s) return s; const { onLoad, ...rest } = s; assert.strictEqual(typeof onLoad, 'function'); return rest; } };
 }
 
 describe('ftb-agent-skill', function () {
@@ -32,6 +34,21 @@ describe('ftb-agent-skill', function () {
             assert.match(a.errors[0], why);
             assert.strictEqual(a.n._status.fill, 'red');
         }
+    });
+
+    it('is grey when no agent has chosen it, and has no status when one has', function () {
+        const agent = { id: 'bob', type: 'ftb-agent', tools: [] };
+        const a = make({ skill: '---\nname: a\ndescription: d\n---\nx' }, [agent]);
+        a.events.emit('flows:started');
+        assert.deepStrictEqual(a.n._status, { fill: 'grey', shape: 'ring', text: 'used by no agent' });
+        agent.tools = ['s'];
+        a.events.emit('flows:started');
+        assert.deepStrictEqual(a.n._status, {});
+        a.n.emit('close');
+        assert.strictEqual(a.events.listenerCount('flows:started'), 0);
+        const bad = make({ skill: '' });
+        bad.events.emit('flows:started');
+        assert.strictEqual(bad.n._status.fill, 'red');
     });
 
     it('uses the three fields of a node saved before 0.33.0 as they are', function () {

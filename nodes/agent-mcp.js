@@ -19,7 +19,8 @@ const { localSource, withAccess, withClosedWorld } = require('../lib/tool-source
 const { createAccess, statusText } = require('../lib/tool-access');
 const { createTokenStore } = require('../lib/token-store');
 const { createRemoteConnection, parseHeaders } = require('../lib/remote-connection');
-const { agentsUsing } = require('../lib/resources');
+const { agentsUsing, statusFor, UNUSED } = require('../lib/resources');
+const { createFlowsStarted } = require('../lib/flows-started');
 const { createUse } = require('../lib/node-use');
 const { createEvents, watched } = require('../lib/client-events');
 const { modeOf, combine } = require('../lib/server-instructions');
@@ -54,21 +55,7 @@ function providerLabel(cfg) {
 }
 
 module.exports = function (RED) {
-    // One flows:started listener for all MCP Client nodes, not one each: Node-RED warns
-    // (MaxListenersExceededWarning) from the eleventh listener on, and haven has more MCP Clients
-    // than that. Added with the first node that waits for it, removed with the last.
-    const startedHandlers = new Set();
-    const fireStarted = () => { for (const h of [...startedHandlers]) h(); };
-    const events = RED.events && typeof RED.events.on === 'function' ? RED.events : null;
-    function onFlowsStarted(handler) {
-        if (!events) return;
-        if (!startedHandlers.size) events.on('flows:started', fireStarted);
-        startedHandlers.add(handler);
-    }
-    function offFlowsStarted(handler) {
-        if (!events || !startedHandlers.delete(handler) || startedHandlers.size) return;
-        if (typeof events.removeListener === 'function') events.removeListener('flows:started', fireStarted);
-    }
+    const flowsStarted = createFlowsStarted(RED);
 
     // The people's logins, one file for all MCP servers, opened with the first that needs it.
     let tokenStore = null;
@@ -317,7 +304,7 @@ module.exports = function (RED) {
         const about = agentCtx => ({ client: label(), server: serverOf().label || '', ...(agentCtx && agentCtx.agent ? { agent: agentCtx.agent } : {}) });
         const listed = (tools, agentCtx) => {
             const s = access.summarize(tools);
-            use.show({ fill: s.unreviewed.length ? 'yellow' : 'green', shape: 'dot', text: statusText(s) });
+            use.show(statusFor(RED, node, { fill: s.unreviewed.length ? 'yellow' : 'green', shape: 'dot', text: statusText(s) }));
             events.server(identityOf(agentCtx), 'ok', about(agentCtx));
             events.tools(identityOf(agentCtx), s.unreviewed, about());
         };
@@ -360,7 +347,8 @@ module.exports = function (RED) {
         // Asked once the flows have started: providers in this Node-RED register their tools as
         // their own nodes start, which may be after this one. On a server that uses the agent's
         // identity, the tools are listed as the first agent that uses it, and an agent without an identity
-        // is named.
+        // is named. A server that answers but that no agent has chosen says so instead; one that does
+        // not answer still says what is wrong.
         const refreshStatus = async () => {
             if (error) return;
             let u;
@@ -369,7 +357,7 @@ module.exports = function (RED) {
                 if (serverNode().needsAgentIdentity) {
                     const missing = u.agents.filter(a => !a.identity).map(a => a.name || a.id);
                     if (missing.length) return use.show({ fill: 'red', shape: 'ring', text: 'no identity: ' + missing.join(', ') });
-                    if (!u.identity) return use.show({ fill: 'grey', shape: 'ring', text: 'used by no agent' });
+                    if (!u.identity) return use.show(UNUSED);
                 }
                 listed(await conn(u).source.list(undefined, { refresh: true }), { identity: u.identity });
             } catch (e) {
@@ -377,10 +365,10 @@ module.exports = function (RED) {
             }
         };
         const onStarted = () => { refreshStatus(); };
-        onFlowsStarted(onStarted);
+        flowsStarted.on(onStarted);
 
         node.on('close', function (done) {
-            offFlowsStarted(onStarted);
+            flowsStarted.off(onStarted);
             if (offLogin) offLogin();
             use.close();
             done();

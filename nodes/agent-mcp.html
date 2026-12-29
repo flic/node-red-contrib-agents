@@ -70,6 +70,9 @@
     <p>The tools of one MCP server, for the LLM-Agents that have chosen this node under
     <em>Tools</em>. Its dialog says which agents use it, and its status shows for a
     moment which agent calls which tool.</p>
+    <p>The status is <em>green</em> when the server answers, <em>yellow</em> when it has new tools that
+    nobody has approved or a login is under way, <em>red</em> when the server cannot be reached or needs a
+    login, and <em>grey</em> when no agent has chosen the node.</p>
     <p>The <strong>Server</strong> is an <strong>MCP server</strong> config node: where the server is
     and how to reach it. This node holds what an agent gets from it: the tools, approvals, prefix and
     instructions. Several MCP Clients can use one server, so two agents that need different tools from

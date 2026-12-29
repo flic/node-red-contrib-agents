@@ -264,7 +264,8 @@ status. A wire in Node-RED carries a message, and none was ever sent between the
 now the messages only. The relation shows in other ways:
 - selecting an agent on the canvas highlights what it uses, and selecting one of those nodes its agents;
 - the dialog of each of those nodes says *Used by*;
-- while a run lasts, the status of the node it uses says so: `Hemmet: control_device`.
+- while a run lasts, the status of the node it uses says so: `Hemmet: control_device`;
+- an MCP Client, Skill or Knowledge node that no agent has chosen has a grey status, `used by no agent` (0.34.2).
 
 The chosen nodes are looked up on every run, so redeploying a tool node alone ("modified nodes") is
 enough. A deleted one marks the agent as not valid, and the agent runs without it with a warning in

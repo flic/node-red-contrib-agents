@@ -103,7 +103,7 @@ describe('lib/client-events', function () {
 });
 
 describe('ftb-agent-knowledge fed by messages', function () {
-    function make(config, data) {
+    function make(config, data, configs = [{ id: 'bob', type: 'ftb-agent', tools: ['k'] }]) {
         const file = path.join(__dirname, '..', 'nodes', 'agent-knowledge.js');
         let ctor;
         const warnings = [];
@@ -111,7 +111,9 @@ describe('ftb-agent-knowledge fed by messages', function () {
             getMessageProperty: (msg, p) => p.split('.').reduce((o, k) => o[k], msg),
             evaluateNodeProperty: (key, type, node, msg, cb) => cb(null, data[type + '.' + key])
         };
-        require(file)({ util, nodes: { createNode(n) {
+        const events = new EventEmitter();
+        require(file)({ util, events, nodes: { eachNode: cb => configs.forEach(cb), createNode(n, c) {
+            n.id = c.id;
             n.status = s => { n._status = s; };
             n.warn = w => warnings.push(w);
             n.context = () => ({ get: (k, store, cb) => cb(null, data[store + k]), set: (k, v, store, cb) => { data[store + k] = v; cb(null); } });
@@ -119,7 +121,7 @@ describe('ftb-agent-knowledge fed by messages', function () {
         const n = new EventEmitter();
         ctor.call(n, { id: 'k', name: 'Home', ...config });
         const send = msg => new Promise((resolve, reject) => n.emit('input', msg, () => {}, e => (e ? reject(e) : resolve())));
-        return { n, send, warnings };
+        return { n, send, warnings, events };
     }
 
     it('keeps the text in the chosen store, over a restart, and leaves it alone without a payload', async function () {
@@ -152,6 +154,18 @@ describe('ftb-agent-knowledge fed by messages', function () {
             assert.strictEqual(a.n._status.text, text);
             a.n.emit('close');
         }
+    });
+
+    it('is grey when no agent has chosen it, and shows its length again when one has', function () {
+        const agent = { id: 'bob', type: 'ftb-agent', tools: [] };
+        const a = make({ source: 'text', text: 'Four' }, {}, [agent]);
+        assert.deepStrictEqual(a.n._status, { fill: 'grey', shape: 'ring', text: 'used by no agent' });
+        agent.tools = ['k'];
+        a.events.emit('flows:started');
+        assert.deepStrictEqual(a.n._status, { fill: 'green', shape: 'dot', text: '4 chars' });
+        a.n.emit('close');
+        assert.strictEqual(a.events.listenerCount('flows:started'), 0);
+        assert.strictEqual(make({ name: '', source: 'text' }, {}, []).n._status.fill, 'red');
     });
 
     it('does not use a message when the text is written in the node', async function () {

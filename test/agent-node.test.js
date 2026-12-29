@@ -667,7 +667,8 @@ describe('ftb-agent-mcp node', function () {
     it('shares one flows:started listener among all MCP Clients, removed with the last', async function () {
         const provider = { listTools: () => [{ name: 'get', readOnly: true }], callTool: async () => ({ ok: true, text: '' }) };
         const nodes = { srv: provider };
-        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server', name: 'hemma' }]);
+        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server', name: 'hemma' },
+            { id: 'a', type: 'ftb-agent', tools: Array.from({ length: 12 }, (_, i) => 't' + i) }]);
         delete require.cache[require.resolve(AGENT_MCP)];
         require(AGENT_MCP)(RED);
         createMcpServerNode(RED, nodes, { id: 'mcps', connection: 'local', provider: 'srv' });
@@ -690,7 +691,7 @@ describe('ftb-agent-mcp node', function () {
     it('shows how many tools are offered and how many new ones wait, once the flows have started', async function () {
         const provider = { listTools: () => [{ name: 'get', readOnly: true }, { name: 'set' }, { name: 'added' }], callTool: async () => ({ ok: true, text: '' }) };
         const nodes = { srv: provider };
-        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server', name: 'hemma' }]);
+        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server', name: 'hemma' }, { id: 'a', type: 'ftb-agent', tools: ['t'] }]);
         const n = createMcpNode(RED, nodes, { id: 't', connection: 'local', provider: 'srv',
             access: { mode: 'approved', allow: ['get'], known: ['get', 'set'] } });
         RED.events.emit('flows:started');
@@ -699,6 +700,26 @@ describe('ftb-agent-mcp node', function () {
         assert.strictEqual(n.agentToolSource().label, 'MCP Server: hemma');
         const all = await n.listAllTools();
         assert.deepStrictEqual(all.map(t => [t.name, t.approved]), [['get', true], ['set', false], ['added', false]]);
+    });
+
+    it('is grey when no agent that runs has chosen it, and follows the next deploy', async function () {
+        let down = false;
+        const provider = { listTools: () => { if (down) throw new Error('not answering'); return [{ name: 'get' }]; },
+            callTool: async () => ({ ok: true, text: '' }) };
+        const nodes = { srv: provider };
+        const agent = { id: 'a', type: 'ftb-agent', z: 'tab1', tools: [] };
+        const tab = { id: 'tab1', type: 'tab' };
+        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server' }, agent, tab]);
+        const n = createMcpNode(RED, nodes, { id: 't', connection: 'local', provider: 'srv', access: { mode: 'all' } });
+        const deploy = async () => { RED.events.emit('flows:started'); await flush(); return n._status; };
+        const unused = { fill: 'grey', shape: 'ring', text: 'used by no agent' };
+        assert.deepStrictEqual(await deploy(), unused);
+        agent.tools = ['t'];
+        assert.strictEqual((await deploy()).fill, 'green');
+        tab.disabled = true;
+        assert.deepStrictEqual(await deploy(), unused);
+        down = true;
+        assert.strictEqual((await deploy()).fill, 'red');
     });
 
     it('keeps one connection per agent identity on an MCP server node that uses the agent\'s, and one for all with its own', function () {

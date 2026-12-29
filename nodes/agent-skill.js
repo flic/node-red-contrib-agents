@@ -2,13 +2,15 @@
 // Skill: instructions for one kind of task, for the agents that have chosen this node (lib/skills.js),
 // written as a whole SKILL.md (0.33.0), as on the Skills tab of the MCP Server node. The model sees the
 // name and description of its frontmatter, and loads the rest when a task matches.
-// The status shows for a moment which agent loaded it.
+// The status shows for a moment which agent loaded it, and otherwise says when no agent has chosen it.
 
 const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
 const { read } = require('../resources/skill-text');
 const { createUse } = require('../lib/node-use');
+const { statusFor } = require('../lib/resources');
+const { createFlowsStarted } = require('../lib/flows-started');
 
 // { name, description, instructions }; throws with what is wrong.
 function skillOf(config) {
@@ -23,6 +25,8 @@ function skillOf(config) {
 }
 
 module.exports = function (RED) {
+    const flowsStarted = createFlowsStarted(RED);
+
     function AgentSkill(config) {
         RED.nodes.createNode(this, config);
         const node = this;
@@ -36,7 +40,9 @@ module.exports = function (RED) {
         node.agentSkill = (agentCtx) => skill && Object.assign({}, skill, {
             onLoad: () => use.begin(((agentCtx && agentCtx.agent) || 'agent') + ': loaded')()
         });
-        node.on('close', () => use.close());
+        const onStarted = () => { if (skill) use.show(statusFor(RED, node, {})); };
+        flowsStarted.on(onStarted);
+        node.on('close', () => { flowsStarted.off(onStarted); use.close(); });
     }
 
     // js-yaml for the editor, which checks the text as it is written. A public library, so no permission
