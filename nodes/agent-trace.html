@@ -19,21 +19,24 @@
     </div>
     <div id="ftb-trace-otel">
         <div class="form-row">
-            <label for="node-input-otelUrl"><i class="fa fa-globe"></i> Endpoint</label>
-            <input type="text" id="node-input-otelUrl" placeholder="http://phoenix:6006/v1/traces">
+            <label>&nbsp;</label>
+            <input type="checkbox" id="node-input-otelTexts" style="display:inline-block; width:auto; vertical-align:top;">
+            <label for="node-input-otelTexts" style="width:auto;">Include questions, answers and tool arguments</label>
         </div>
         <div class="form-row">
-            <label for="node-input-otelAuthorization"><i class="fa fa-key"></i> API key</label>
-            <input type="password" id="node-input-otelAuthorization" placeholder="optional">
+            <label for="node-input-otelUrl"><i class="fa fa-globe"></i> Endpoint</label>
+            <input type="text" id="node-input-otelUrl" placeholder="http://phoenix:6006/v1/traces">
         </div>
         <div class="form-row">
             <label for="node-input-otelProject"><i class="fa fa-folder-o"></i> Project</label>
             <input type="text" id="node-input-otelProject" placeholder="node-red">
         </div>
+        <div class="form-row" style="margin-bottom:0;">
+            <label><i class="fa fa-list"></i> Headers</label>
+        </div>
         <div class="form-row">
-            <label>&nbsp;</label>
-            <input type="checkbox" id="node-input-otelTexts" style="display:inline-block; width:auto; vertical-align:top;">
-            <label for="node-input-otelTexts" style="width:auto;">Send questions, answers and tool arguments</label>
+            <ol id="ftb-trace-header-list"></ol>
+            <input type="hidden" id="node-input-otelHeaders">
         </div>
     </div>
 </script>
@@ -64,16 +67,20 @@
     Phoenix or Langfuse, or to a collector: one trace per question, with the dispatcher's choices, the agents'
     runs, and every model and tool call with its time and tokens. The output is unchanged.</p>
     <dl class="message-properties">
-        <dt>Endpoint</dt>
-        <dd>The whole address for traces, OTLP over HTTP (protobuf). It usually ends with <code>/v1/traces</code>.</dd>
-        <dt>API key</dt>
-        <dd>Sent as <code>Authorization: Bearer</code>. For a tool that wants something else there, such as
-        Langfuse, write the header's whole value: <code>Basic …</code>. Kept with Node-RED's credentials.</dd>
-        <dt>Project</dt>
-        <dd>What the questions are filed under: the service name, and the project in Phoenix.</dd>
-        <dt>Send questions, answers and tool arguments</dt>
+        <dt>Include questions, answers and tool arguments</dt>
         <dd>Off, they are left out of what goes to the endpoint, while the output still has them. Names, times,
         tokens and errors are sent either way.</dd>
+        <dt>Endpoint</dt>
+        <dd>The whole address for traces, OTLP over HTTP (protobuf). It usually ends with <code>/v1/traces</code>.</dd>
+        <dt>Project</dt>
+        <dd>What the questions are filed under: the service name, and the project in Phoenix.</dd>
+        <dt>Headers</dt>
+        <dd>Sent with every batch, usually the key, as the tool wants it: <code>Authorization</code> with
+        <code>Bearer &lt;key&gt;</code> for Phoenix or <code>Basic …</code> for Langfuse, or a header of its own
+        such as <code>X-API-Key</code>. The list works as in the MCP server node: a value is a
+        <em>credential</em>, where <code>${NAME}</code> is replaced by the environment variable, or an
+        <em>environment variable</em> that holds the whole value. Leave it empty for an endpoint without a
+        login.</dd>
     </dl>
     <p>What the output leaves out, or cuts, is not sent here either. Spans are sent in
     batches every other second. If the endpoint does not answer, the node says so and the agents work as
@@ -97,7 +104,7 @@
             otelProject: { value: '' },
             otelTexts: { value: true }
         },
-        credentials: { otelAuthorization: { type: 'password' } },
+        credentials: { otelHeaders: { type: 'text' } },
         inputs: 0,
         outputs: 1,
         outputLabels: ['one message per event'],
@@ -115,6 +122,12 @@
             const follow = () => $('#node-input-otelTexts').prop('disabled', !$('#node-input-texts').is(':checked'));
             $('#node-input-texts').on('change', follow);
             follow();
+            this._ftbWriteHeaders = RED.ftbAgents.headersEditor({ list: '#ftb-trace-header-list', hidden: '#node-input-otelHeaders' });
+        },
+        oneditcancel: function () { delete this._ftbWriteHeaders; },
+        oneditsave: function () {
+            if (this._ftbWriteHeaders) this._ftbWriteHeaders();
+            delete this._ftbWriteHeaders;
         }
     });
 </script>

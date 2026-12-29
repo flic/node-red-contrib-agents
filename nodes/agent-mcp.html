@@ -332,7 +332,7 @@
             'border-radius': '3px', border: '1px solid ' + color, color: color });
     }
 
-    // The headers list of the MCP server node: o = { list, hidden } selectors.
+    // The headers list of the MCP server node and of the Trace node: o = { list, hidden } selectors.
     function headersEditor(o) {
         // Headers: a list like the http request node's, kept in the credential as a JSON object.
         // A value that is only ${NAME} is an environment variable; anything else a credential.
@@ -389,6 +389,8 @@
         else headerList.editableList('addItem', { name: 'Authorization', value: '' });
         return writeHeaders;
     }
+
+    RED.ftbAgents = Object.assign(RED.ftbAgents || {}, { headersEditor });
 
     // A person's login, as the deployed node has it: o = { state, login, logout, id, isUser(), startUser }.
     function loginEditor(o) {

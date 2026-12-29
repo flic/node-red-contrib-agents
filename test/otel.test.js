@@ -4,7 +4,7 @@
 const assert = require('node:assert');
 const http = require('node:http');
 const { createTranslator } = require('../lib/spans');
-const { createSender, authHeader } = require('../lib/otel');
+const { createSender } = require('../lib/otel');
 
 const T0 = Date.parse('2026-12-28T10:00:00.000Z');
 const at = ms => new Date(T0 + ms).toISOString();
@@ -105,15 +105,16 @@ describe('lib/otel', function () {
     }
     const solo = { type: 'agent', time: at(100), question: 'q1', agent: 'Solo', input: 'x', answer: 'y', ms: 100, modelRuns: [run(1, 90)] };
 
-    it('posts the spans as protobuf, with the authorization and the project', async function () {
+    it('posts the spans as protobuf, with the headers and the project', async function () {
         const e = await endpoint(200);
         const said = [];
-        const s = createSender({ url: e.url, authorization: 'abc', project: 'home', onResult: r => said.push(r) });
+        const s = createSender({ url: e.url, headers: { Authorization: 'Bearer abc', 'X-API-Key': 'k' }, project: 'home', onResult: r => said.push(r) });
         s.send(solo);
         await s.close();
         e.close();
         assert.strictEqual(e.got.length, 1);
-        assert.deepStrictEqual([e.got[0].url, e.got[0].headers['content-type'], e.got[0].headers.authorization], ['/v1/traces', 'application/x-protobuf', 'Bearer abc']);
+        assert.deepStrictEqual([e.got[0].url, e.got[0].headers['content-type'], e.got[0].headers.authorization, e.got[0].headers['x-api-key']],
+            ['/v1/traces', 'application/x-protobuf', 'Bearer abc', 'k']);
         const text = e.got[0].body.toString('latin1');
         for (const word of ['openinference.project.name', 'home', 'Solo', 'llm.model_name']) assert.ok(text.includes(word), word);
         assert.deepStrictEqual(said, [{ sent: 2 }]);
@@ -128,9 +129,5 @@ describe('lib/otel', function () {
         await s.close();
         e.close();
         assert.ok(said.length && said[0].error, JSON.stringify(said));
-    });
-
-    it('takes a token alone as a bearer token, and a whole header as it is', function () {
-        assert.deepStrictEqual([authHeader('abc'), authHeader('Basic eA=='), authHeader(' ')], ['Bearer abc', 'Basic eA==', undefined]);
     });
 });
