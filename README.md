@@ -624,12 +624,13 @@ iMessage                    the turn, from Conversation In to Conversation Out
 ```
 
 - *Endpoint* is the whole address (`http://phoenix:6006/v1/traces`), OTLP over HTTP in protobuf.
-  *Authorization* is an API key (sent as `Bearer`) or a whole header, kept as a credential. *Project* is
-  the service name and the project in Phoenix.
+  *API key* is sent as `Authorization: Bearer`; a whole header value (`Basic …`, for Langfuse) is sent as it
+  is. Kept as a credential. *Project* is the service name and the project in Phoenix.
 - Attributes follow OpenInference, with the main ones of OpenTelemetry's GenAI conventions beside them.
   Cost is not sent: the tool counts it from the tokens and its own price list, so models with names of
   your own need a price there. Prompts and tool results are not sent.
-- *Texts* and *Cut texts at* apply here too.
+- *Send questions, answers and tool arguments* (0.36.0) off leaves them out of what goes to the endpoint,
+  while the output keeps them. What the output leaves out or cuts is not sent here either.
 - Without a conversation the dispatcher, or the agent, is the root. A turn that has no answer after an hour
   is sent as failed the next time something happens.
 - An endpoint that does not answer costs no one an answer: spans wait in a queue of limited length, and the

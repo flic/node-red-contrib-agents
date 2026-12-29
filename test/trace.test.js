@@ -89,19 +89,24 @@ describe('ftb-agent-trace node', function () {
         await new Promise(r => server.listen(0, '127.0.0.1', r));
         const otelUrl = 'http://127.0.0.1:' + server.address().port + '/v1/traces';
         const event = () => ({ question: 'c1', agent: 'Solo', input: 'secret', answer: 'secret', ms: 5 });
-        const one = async () => {
-            const { node, got } = traceNode({ texts: false, otel: true, otelUrl });
+        const one = async config => {
+            const { node, got } = traceNode({ otel: true, otelUrl, ...config });
             trace.emit('agent', event);
             await new Promise(r => node.emit('close', r));
             return { node, got };
         };
-        const ok = await one();
+        const ok = await one({ texts: false, otelTexts: true });
+        const before = await one({});
+        const apart = await one({ otelTexts: false });
         status = 400;
-        const bad = await one();
+        const bad = await one({ texts: false });
         server.closeAllConnections(); server.close();
         assert.strictEqual(ok.got.length, 1);
         assert.ok(bodies[0].includes('Solo') && !bodies[0].includes('secret'));
         assert.deepStrictEqual(ok.node.warned, []);
+        assert.ok(bodies[1].includes('secret'), 'a node from before the setting sends the texts');
+        assert.ok(bodies[2].includes('Solo') && !bodies[2].includes('secret'), 'left out of OpenTelemetry alone');
+        assert.deepStrictEqual([before.got[0].payload.input, apart.got[0].payload.input, apart.got[0].payload.answer], ['secret', 'secret', 'secret']);
         assert.match(bad.node.warned[0], /could not send/);
         assert.match(bad.node._status.text, /^OpenTelemetry: /);
     });

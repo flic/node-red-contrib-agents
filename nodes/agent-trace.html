@@ -23,12 +23,17 @@
             <input type="text" id="node-input-otelUrl" placeholder="http://phoenix:6006/v1/traces">
         </div>
         <div class="form-row">
-            <label for="node-input-otelAuthorization"><i class="fa fa-key"></i> Authorization</label>
-            <input type="password" id="node-input-otelAuthorization" placeholder="API key, or a whole header">
+            <label for="node-input-otelAuthorization"><i class="fa fa-key"></i> API key</label>
+            <input type="password" id="node-input-otelAuthorization" placeholder="optional">
         </div>
         <div class="form-row">
             <label for="node-input-otelProject"><i class="fa fa-folder-o"></i> Project</label>
             <input type="text" id="node-input-otelProject" placeholder="node-red">
+        </div>
+        <div class="form-row">
+            <label>&nbsp;</label>
+            <input type="checkbox" id="node-input-otelTexts" style="display:inline-block; width:auto; vertical-align:top;">
+            <label for="node-input-otelTexts" style="width:auto;">Send questions, answers and tool arguments</label>
         </div>
     </div>
 </script>
@@ -61,13 +66,16 @@
     <dl class="message-properties">
         <dt>Endpoint</dt>
         <dd>The whole address for traces, OTLP over HTTP (protobuf). It usually ends with <code>/v1/traces</code>.</dd>
-        <dt>Authorization</dt>
-        <dd>An API key alone is sent as <code>Bearer</code>; a whole header, such as <code>Basic …</code>, as it
-        is. Kept with Node-RED's credentials.</dd>
+        <dt>API key</dt>
+        <dd>Sent as <code>Authorization: Bearer</code>. For a tool that wants something else there, such as
+        Langfuse, write the header's whole value: <code>Basic …</code>. Kept with Node-RED's credentials.</dd>
         <dt>Project</dt>
         <dd>What the questions are filed under: the service name, and the project in Phoenix.</dd>
+        <dt>Send questions, answers and tool arguments</dt>
+        <dd>Off, they are left out of what goes to the endpoint, while the output still has them. Names, times,
+        tokens and errors are sent either way.</dd>
     </dl>
-    <p>The two settings above apply here too: what is not told, or is cut, is not sent. Spans are sent in
+    <p>What the output leaves out, or cuts, is not sent here either. Spans are sent in
     batches every other second. If the endpoint does not answer, the node says so and the agents work as
     before; what did not fit in the queue is lost there, but not from the output.</p>
 </script>
@@ -86,7 +94,8 @@
                 const on = $('#node-input-otel').length ? $('#node-input-otel').is(':checked') : this.otel;
                 return !on || /^(https?:\/\/\S+|\$\{\S+\})$/.test(String(v || '').trim());
             } },
-            otelProject: { value: '' }
+            otelProject: { value: '' },
+            otelTexts: { value: true }
         },
         credentials: { otelAuthorization: { type: 'password' } },
         inputs: 0,
@@ -100,6 +109,12 @@
                 $('#node-input-otelUrl').trigger('change');
             });
             $('#ftb-trace-otel').toggle(!!this.otel);
+            // A node from before 0.36.0 has no such setting, and sends them.
+            if (this.otelTexts === undefined) $('#node-input-otelTexts').prop('checked', true);
+            // Texts that are not told at all cannot be sent.
+            const follow = () => $('#node-input-otelTexts').prop('disabled', !$('#node-input-texts').is(':checked'));
+            $('#node-input-texts').on('change', follow);
+            follow();
         }
     });
 </script>

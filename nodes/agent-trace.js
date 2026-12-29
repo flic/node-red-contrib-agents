@@ -9,6 +9,7 @@
 //
 // With an endpoint (0.34.0) the same events also go out as OpenTelemetry spans, a tree per question
 // (lib/spans.js, lib/otel.js). It is a setting and not an output: spans are sent in batches, in protobuf.
+// Texts can be left out there alone (0.36.0), so that a log of one's own holds them and the tool does not.
 
 const trace = require('../lib/trace');
 
@@ -49,6 +50,7 @@ module.exports = function (RED) {
         RED.nodes.createNode(this, config);
         const node = this;
         const texts = config.texts !== false;
+        const otelTexts = texts && config.otelTexts !== false;
         const max = config.maxChars === '' || config.maxChars === undefined ? 4000 : Number(config.maxChars) || 0;
         let told = 0;
         let sender = null;
@@ -75,7 +77,7 @@ module.exports = function (RED) {
             const payload = shape(event, texts, max);
             told++;
             show();
-            if (sender) sender.send(payload);
+            if (sender) sender.send(otelTexts === texts ? payload : shape(event, otelTexts, max));
             node.send({ topic: event.type, payload, correlationId: event.question });
         });
         node.on('close', function (done) {
