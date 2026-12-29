@@ -626,7 +626,6 @@ iMessage                    the turn, from Conversation In to Conversation Out
 - *Endpoint* is the whole address (`http://phoenix:6006/v1/traces`), OTLP over HTTP in protobuf.
   *Project* is the service name and the project in Phoenix. *Headers* (0.37.0) is the same list as in the MCP
   server node, kept as a credential: `Authorization` with `Bearer <key>` for Phoenix, `Basic …` for Langfuse.
-  A key saved before 0.37.0 becomes its `Authorization` header by itself.
 - Attributes follow OpenInference, with the main ones of OpenTelemetry's GenAI conventions beside them.
   Cost is not sent: the tool counts it from the tokens and its own price list, so models with names of
   your own need a price there. Prompts and tool results are not sent.

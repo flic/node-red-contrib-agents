@@ -8,8 +8,7 @@ const trace = require('../lib/trace');
 const NODE = path.join(__dirname, '..', 'nodes', 'agent-trace.js');
 function traceNode(config, credentials) {
     const types = {};
-    const kept = [];
-    const RED = { nodes: { addCredentials: (id, c) => { kept.push(c); }, createNode(n, c) { n.id = c.id; n.status = s => { n._status = s; }; n.send = m => n.emit('sent', m); n.warned = []; n.warn = t => n.warned.push(t); n.log = () => {}; n.error = n.warn; },
+    const RED = { nodes: { createNode(n, c) { n.id = c.id; n.status = s => { n._status = s; }; n.send = m => n.emit('sent', m); n.warned = []; n.warn = t => n.warned.push(t); n.log = () => {}; n.error = n.warn; },
         registerType: (t, f) => { types[t] = f; } } };
     delete require.cache[require.resolve(NODE)];
     require(NODE)(RED);
@@ -18,7 +17,7 @@ function traceNode(config, credentials) {
     types['ftb-agent-trace'].call(node, Object.assign({ id: 't1' }, config));
     const got = [];
     node.on('sent', m => got.push(m));
-    return { node, got, kept };
+    return { node, got };
 }
 const stop = node => node.emit('close');
 
@@ -113,26 +112,22 @@ describe('ftb-agent-trace node', function () {
         assert.match(bad.node._status.text, /^OpenTelemetry: /);
     });
 
-    it('sends the headers of its list, and makes one of a key from before 0.37.0', async function () {
+    it('sends the headers of its list, with environment variables filled in, or none', async function () {
         const http = require('node:http');
         const seen = [];
         const server = http.createServer((req, res) => { req.resume().on('end', () => { seen.push(req.headers); res.end(); }); });
         await new Promise(r => server.listen(0, '127.0.0.1', r));
         const otelUrl = 'http://127.0.0.1:' + server.address().port + '/v1/traces';
         process.env.FTB_TEST_KEY = 'fromenv';
-        const kept = [];
-        for (const credentials of [{ otelHeaders: '{"X-API-Key":"k1","Authorization":"Bearer ${FTB_TEST_KEY}"}' }, { otelAuthorization: 'abc' },
-            { otelAuthorization: 'Basic eA==' }, undefined]) {
+        for (const credentials of [{ otelHeaders: '{"X-API-Key":"k1","Authorization":"Bearer ${FTB_TEST_KEY}"}' }, undefined]) {
             const t = traceNode({ otel: true, otelUrl }, credentials);
             trace.emit('agent', () => ({ question: 'c1', agent: 'Solo', ms: 5 }));
             await new Promise(r => t.node.emit('close', r));
             assert.deepStrictEqual(t.node.warned, []);
-            kept.push(t.kept);
         }
         delete process.env.FTB_TEST_KEY;
         server.closeAllConnections(); server.close();
         assert.deepStrictEqual(seen.map(h => [h.authorization, h['x-api-key']]),
-            [['Bearer fromenv', 'k1'], ['Bearer abc', undefined], ['Basic eA==', undefined], [undefined, undefined]]);
-        assert.deepStrictEqual(kept, [[], [{ otelHeaders: '{"Authorization":"Bearer abc"}' }], [{ otelHeaders: '{"Authorization":"Basic eA=="}' }], []]);
+            [['Bearer fromenv', 'k1'], [undefined, undefined]]);
     });
 });

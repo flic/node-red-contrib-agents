@@ -48,15 +48,7 @@ function shape(event, texts, max) {
 }
 
 module.exports = function (RED) {
-    // Before 0.37.0 the node had one key: alone it was sent as a bearer token, with a scheme as it was.
-    // It becomes the Authorization header it was sent as, once, and is written at the next deploy.
     function headersOf(node) {
-        const c = node.credentials || {};
-        const old = String(c.otelAuthorization || '').trim();
-        if (old && !c.otelHeaders) {
-            node.credentials = { otelHeaders: JSON.stringify({ Authorization: /\s/.test(old) ? old : 'Bearer ' + old }) };
-            Promise.resolve(RED.nodes.addCredentials(node.id, node.credentials)).catch(e => node.warn('Could not keep the headers: ' + e.message));
-        }
         const headers = parseHeaders(node.credentials && node.credentials.otelHeaders);
         for (const k of Object.keys(headers)) headers[k] = resolveEnv(RED, node, headers[k]);
         return headers;
@@ -104,9 +96,5 @@ module.exports = function (RED) {
         });
     }
 
-    RED.nodes.registerType('ftb-agent-trace', Trace, { credentials: {
-        otelHeaders: { type: 'text' },
-        // Not used since 0.37.0 (headersOf); kept so that Node-RED does not drop it before it is taken over.
-        otelAuthorization: { type: 'password' }
-    } });
+    RED.nodes.registerType('ftb-agent-trace', Trace, { credentials: { otelHeaders: { type: 'text' } } });
 };
