@@ -127,8 +127,8 @@ module.exports = function (RED) {
         const waiters = new Map();
         const late = new Map();
 
-        // What the agent has chosen, as it is now: tool sources, skills and knowledge (the knowledge
-        // nodes' promises, read on every run).
+        // What the agent has chosen, as it is now: tool sources, skills and knowledge (the skill and
+        // knowledge nodes' promises, read on every run).
         // MCP Clients that pass their server's instructions on (0.17.0) add a skill or a knowledge
         // block; the nodes' own skills and knowledge come first when two share a name. The skills the
         // servers themselves offer (0.29.0) come beside them, under a name of their own.
@@ -150,9 +150,9 @@ module.exports = function (RED) {
                 if (typeof n.agentServerInstructions === 'function') served.push(n.agentServerInstructions(signal, agentCtx));
                 if (typeof n.agentServerSkills === 'function') offered.push(n.agentServerSkills(signal, agentCtx));
             }
-            const [read, fromServer, offers] = await Promise.all([Promise.all(knowledge), Promise.all(served), Promise.all(offered)]);
+            const [own, read, fromServer, offers] = await Promise.all([Promise.all(skills), Promise.all(knowledge), Promise.all(served), Promise.all(offered)]);
             const s = fromServers(fromServer);
-            const sk = collectSkills(skills.concat(s.skills), offers);
+            const sk = collectSkills(own.concat(s.skills), offers);
             const kn = collectKnowledge(read.concat(s.knowledge));
             return { sources, skills: sk.skills, skillServers: sk.servers, blocks: kn.blocks, warnings: [
                 ...(chosen.missing.length ? [chosen.missing.length + ' of the chosen tools, skills or knowledge nodes are no longer in the flows'] : []),

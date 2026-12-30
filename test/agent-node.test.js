@@ -478,6 +478,26 @@ describe('ftb-agent node', function () {
         assert.deepStrictEqual(msg.agent.warnings, ['Two skills are named "restart"; the agent gets the first one']);
     });
 
+    it('offers a skill that was sent to its Skill node from the next run, and warns while there is none', async function () {
+        const m = model([{ role: 'assistant', content: 'a' }, { role: 'assistant', content: 'b' }]);
+        const nodes = { model1: m };
+        const RED = red(nodes, [{ id: 'agent1', type: 'ftb-agent', tools: ['s1'] }, { id: 's1', type: 'ftb-agent-skill' }]);
+        delete require.cache[require.resolve(AGENT_SKILL)];
+        require(AGENT_SKILL)(RED);
+        const n = new EventEmitter();
+        RED.types['ftb-agent-skill'].call(n, { id: 's1', name: 'Report', source: 'input' });
+        nodes.s1 = n;
+        const node = createAgent(RED, { instructions: 'Be brief.', prefixTime: false });
+        const first = await run(node, { payload: 'q' });
+        assert.doesNotMatch(m.seen[0].messages[0].content, /## Skills/);
+        assert.deepStrictEqual(first.msg.agent.warnings, ['Skill "Report" is left out: nothing has been sent to it']);
+        await new Promise((resolve, reject) => n.emit('input', { payload: '---\nname: report\ndescription: The monthly report.\n---\nStep 1.' },
+            () => {}, e => (e ? reject(e) : resolve())));
+        const second = await run(node, { payload: 'q' });
+        assert.match(m.seen[1].messages[0].content, /- report: The monthly report\.$/);
+        assert.deepStrictEqual(second.msg.agent.warnings || [], []);
+    });
+
     it('passes a local server\'s instructions on as a skill or in the prompt, as each MCP Client says, and a Skill node of the same name wins', async function () {
         const provider = (tool, text) => ({
             listTools: () => [{ name: tool, inputSchema: { type: 'object', properties: {} } }],

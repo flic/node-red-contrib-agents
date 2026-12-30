@@ -1,23 +1,75 @@
 <script type="text/html" data-template-name="ftb-agent-skill">
-    <div class="form-tips" style="max-width:none; margin-bottom:8px;">
+    <div class="form-row">
+        <label for="node-input-source"><i class="fa fa-database"></i> Source</label>
+        <select id="node-input-source" style="width:70%">
+            <option value="text">Text written here</option>
+            <option value="input">Messages to this node</option>
+            <option value="context">Context variable</option>
+        </select>
+    </div>
+    <div class="form-row ftb-skill-name">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Monthly report">
+    </div>
+    <div class="form-row ftb-skill-input">
+        <label for="node-input-input">&nbsp;&nbsp;Input</label>
+        <input type="text" id="node-input-input" style="width:70%">
+    </div>
+    <div class="form-row ftb-skill-input">
+        <label for="node-input-store">&nbsp;&nbsp;Keep in</label>
+        <select id="node-input-store" style="width:70%"></select>
+    </div>
+    <div class="form-row ftb-skill-context">
+        <label for="node-input-key">&nbsp;&nbsp;Variable</label>
+        <input type="text" id="node-input-key" placeholder="skills.report" style="width:70%">
+        <input type="hidden" id="node-input-keyType">
+    </div>
+    <div class="form-tips ftb-skill-text" style="max-width:none; margin-bottom:8px;">
         <small>A whole <code>SKILL.md</code>: <code>name</code> (lowercase letters, digits, hyphens) and <code>description</code> between the <code>---</code> lines, then the steps. The model sees the name and the description, and loads the rest when a task matches.</small>
     </div>
     <div id="ftb-agent-skill-problem" style="margin-bottom:6px; color:var(--red-ui-text-color-error);"></div>
-    <div class="form-row">
+    <div class="form-row ftb-skill-text">
         <textarea id="node-input-skill" rows="24" spellcheck="false" style="width:100%; resize:vertical; font-family:monospace; font-size:12px;"></textarea>
     </div>
 </script>
 
 <script type="text/html" data-help-name="ftb-agent-skill">
     <p>Instructions for one kind of task, for the LLM-Agents that have chosen this node under
-    <em>Skills</em>. The node has no wires; its dialog says which agents use it, and
-    its status shows for a moment which agent loaded it. It is grey when no agent has chosen the node.</p>
+    <em>Skills</em>. The text is written in the dialog, sent to the node by a flow,
+    or read from a context variable.
+    The dialog says which agents use the node, and its status shows for a moment which agent loaded it. It is grey when no agent has chosen the node.</p>
     <p>The agent does not put the instructions in every prompt. The model sees the skill's name and
     description in the system prompt and loads the rest with the tool <code>load_skill</code> when a
     task matches, so a long procedure costs tokens only in the runs that need it.</p>
 
+    <h3>Inputs</h3>
+    <dl class="message-properties">
+        <dt>payload <span class="property-type">string</span></dt>
+        <dd>A whole <code>SKILL.md</code>, when <strong>Source</strong> is <em>Messages to this node</em>; it
+        replaces the old one and reaches the next run without a deploy. <strong>Input</strong> can name another
+        message property. A text that is not a valid <code>SKILL.md</code>, or a message without one, is an error
+        for a Catch node and leaves the skill as it was. An empty string takes the skill away. With another source the
+        message is not used, and the node warns.</dd>
+    </dl>
+
+    <h3>Properties</h3>
+    <dl class="message-properties">
+        <dt>Source</dt><dd><em>Text written here</em>, <em>Messages to this node</em>, or a <em>Context variable</em>
+        another flow writes, read on every run.</dd>
+        <dt>Name</dt><dd>With messages or a variable as the source: what the node is called here and in the agents' lists. The model
+        sees the name in the <code>SKILL.md</code>. With the text written here, the node takes its name from it.</dd>
+        <dt>Input</dt><dd>The message property that holds the text, default <code>msg.payload</code>.</dd>
+        <dt>Keep in</dt><dd>The context store the text that was sent is kept in. Use a persistent one, so
+        it is there after a restart.</dd>
+        <dt>Variable</dt><dd>A <code>flow</code> variable (of the tab this node is on) or a <code>global</code> one
+        that holds a whole <code>SKILL.md</code> as text, in the context store chosen next to it.</dd>
+    </dl>
+    <p>With messages or a variable as the source the status shows the name of the skill. It is yellow while there is
+    none and red when what the variable holds cannot be used; the agents then go without the skill, with a warning. A
+    variable that changes shows its new state the next time an agent reads it.</p>
+
     <h3>SKILL.md</h3>
-    <p>The node holds a whole <code>SKILL.md</code>, as the Skills tab of the MCP Server node does, so one
+    <p>The text is a whole <code>SKILL.md</code>, as the Skills tab of the MCP Server node does, so one
     written for another client can be pasted in:</p>
     <pre>---
 name: troubleshoot-container
@@ -28,8 +80,8 @@ description: A container is unhealthy, restarting or will not start.
 
 1. ...</pre>
     <dl class="message-properties">
-        <dt>name</dt><dd>What the model calls the skill, and the node's name: 1-64 lowercase letters,
-        digits and hyphens. Two Skill nodes cannot have the same.</dd>
+        <dt>name</dt><dd>What the model calls the skill: 1-64 lowercase letters,
+        digits and hyphens. If an agent has two of the same name, it gets the first.</dd>
         <dt>description</dt><dd>When the skill applies, in one or two sentences. This is all the model
         has to decide on, so name the situations, not just the subject. Put it in quotes if it holds a
         colon followed by a space.</dd>
@@ -37,7 +89,7 @@ description: A container is unhealthy, restarting or will not start.
         order, what to check, how to answer. Placeholders are not filled in.</dd>
     </dl>
     <p>Other fields in the frontmatter are left as they are and not used, and files the skill refers to are not
-    there: a skill with files of its own is served by an MCP server. A text that cannot be used marks the
+    there: a skill with files of its own is served by an MCP server. A text written here that cannot be used marks the
     node as not valid; deployed anyway, it is an error in the log and the agents go without the skill.</p>
     <p>A node saved before 0.33.0, with name, <em>Use when</em> and instructions in fields of their own, works as
     before. Its dialog shows it as a <code>SKILL.md</code>, and Done saves it as one.</p>
@@ -56,21 +108,30 @@ description: A container is unhealthy, restarting or will not start.
         color: '#d1b3ff',
         paletteLabel: 'Skill',
         defaults: {
-            // The name in the text, kept here for the label and the agents' lists.
+            // For the label and the agents' lists: the name in the text written here, or the node's own name
+            // when the text comes from a message or a variable.
             name:         { value: '', validate: function (v, opt) { return !RED.ftbAgents || RED.ftbAgents.uniqueName(this, v); } },
+            // Undefined, as saved before 0.39.0, is the text written here.
+            source:       { value: 'text' },
             // Undefined in a node saved before 0.33.0, which has the two fields below.
             skill:        { value: '', validate: function (v, opt) {
+                if (this.source === 'input' || this.source === 'context') return true;
                 if (v === undefined) return !!(this.name && this.description);
                 if (!ready()) return true;
                 const problem = window.ftbAgentSkillText.problem(v, window.jsyaml);
                 return problem ? 'SKILL.md: ' + problem : true;
             } },
+            input:        { value: 'payload', validate: function (v) { return this.source !== 'input' || v === undefined || !!String(v).trim(); } },
+            store:        { value: '' },
+            key:          { value: '', validate: function (v) { return this.source !== 'context' || !!String(v || '').trim(); } },
+            keyType:      { value: 'global' },
             // Listed so that the editor keeps them until the node is saved as a SKILL.md.
             description:  { value: undefined },
             instructions: { value: undefined }
         },
-        inputs: 0,
+        inputs: 1,
         outputs: 0,
+        inputLabels: 'the SKILL.md, when Source is Messages to this node',
         agentResource: 'skill',
         icon: 'font-awesome/fa-book',
         label: function () { return this.name || 'Skill'; },
@@ -79,19 +140,39 @@ description: A container is unhealthy, restarting or will not start.
             const skill = $('#node-input-skill');
             if (node.skill === undefined && ready()) skill.val(window.ftbAgentSkillText.compose(node, window.jsyaml));
             else if (!skill.val().trim()) skill.val(EXAMPLE);
+            const source = $('#node-input-source');
+            if (!node.source) source.val('text');
+            if (node.input === undefined) $('#node-input-input').val('payload');
+            $('#node-input-key').typedInput({ default: 'global', types: ['flow', 'global'], typeField: '#node-input-keyType' });
+            $('#node-input-input').typedInput({ default: 'msg', types: ['msg'] });
+            // The context stores from settings.js.
+            const stores = (RED.settings.context && RED.settings.context.stores) || ['default'];
+            const store = $('#node-input-store');
+            stores.forEach(st => $('<option>').val(st).text(st).appendTo(store));
+            store.val(stores.includes(node.store) ? node.store : ((RED.settings.context && RED.settings.context.default) || stores[0]));
+            // By the source chosen in the dialog, which the node itself does not have until it is saved.
             const check = () => {
                 const text = skill.val();
-                let valid = node._def.defaults.skill.validate.call(node, text, {});
-                if (valid === true && ready()) valid = node._def.defaults.name.validate.call(node, window.ftbAgentSkillText.nameOf(text), {});
+                const problem = source.val() === 'text' && ready() ? window.ftbAgentSkillText.problem(text, window.jsyaml) : '';
+                let valid = problem ? 'SKILL.md: ' + problem : true;
+                if (valid === true && source.val() === 'text' && ready()) valid = node._def.defaults.name.validate.call(node, window.ftbAgentSkillText.nameOf(text), {});
                 $('#ftb-agent-skill-problem').text(valid === true ? '' : valid);
             };
             skill.on('input', () => { skill.trigger('change'); check(); });
-            check();
+            source.on('change', () => {
+                $('.ftb-skill-name').toggle(source.val() !== 'text');
+                $('.ftb-skill-context').toggle(source.val() === 'context');
+                $('.ftb-skill-input').toggle(source.val() === 'input');
+                $('.ftb-skill-text').toggle(source.val() === 'text');
+                check();
+            }).trigger('change');
             if (RED.ftbAgents) RED.ftbAgents.showUsedBy(node);
         },
         oneditsave: function () {
             if (!ready()) return;
-            this.name = window.ftbAgentSkillText.nameOf($('#node-input-skill').val());
+            const skill = $('#node-input-skill');
+            if ($('#node-input-source').val() === 'text') $('#node-input-name').val(window.ftbAgentSkillText.nameOf(skill.val()));
+            else if (skill.val() === EXAMPLE) skill.val('');
             this.description = undefined;
             this.instructions = undefined;
         }

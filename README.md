@@ -55,7 +55,8 @@ Requires Node-RED 4.0 or later on Node.js 22.15 or later.
   agent, so each agent's access is granted on its own.
 - **Skill** (`ftb-agent-skill`): a whole `SKILL.md`, for the agents that have chosen it. The model sees
   the name and description in its frontmatter, and loads the rest with the tool `load_skill` when a task
-  matches.
+  matches. Written in the node, or — since 0.39.0 — sent to its input by a flow or read from a flow or
+  global variable.
 - **Knowledge** (`ftb-agent-knowledge`): text the agents that have chosen it always have in the
   system prompt — written in the node, sent to its input by a flow (0.30.0), or read from a flow or
   global variable.
@@ -282,7 +283,7 @@ copied or imported. In a subflow, the agent finds the nodes of its own instance.
 *Breaking in 0.30.0:* until then the choice was wires from a third output, *tools & skills*, which is
 gone; *approval* moved from output 4 to 3. An agent saved before has no list: it says so in its status,
 runs without tools and sends nothing on the approval output, until its tools are chosen and it is
-deployed. Wires to MCP Client and Skill nodes, which have no input any more, can be deleted.
+deployed. Old wires from an agent to MCP Client nodes, which have no input any more, and to Skill nodes can be deleted.
 
 Several agents can choose one MCP Client, and an agent can choose several. Two tools with
 the same name are offered as `name` and `name_2`, with a warning.
@@ -290,7 +291,12 @@ the same name are offered as `name` and `name_2`, with a warning.
 **Skills.** A Skill node is instructions for one kind of task, as a whole `SKILL.md` (0.33.0) that can be
 pasted in: `name` and `description` (one or two sentences on when it applies) in the frontmatter, then the
 instructions in markdown. The rules are those of the Skills tab of the MCP Server node, and the editor says
-what is wrong while the text is written. The node takes its name from the text. The instructions are not sent
+what is wrong while the text is written. The node takes its name from the text. The text can also be **sent to the node** (0.39.0): with *Source* set to
+*Messages to this node*, a whole `SKILL.md` in `msg.payload` (or the property chosen) is kept in the context
+store chosen under *Keep in* and reaches the next run without a deploy. One that is not valid is an error for
+a Catch node and leaves the skill as it was; an empty string takes it away. Or it is read from a **flow or global variable** on
+every run, as in a Knowledge node; while the variable is empty or not valid the agent runs without the skill,
+with a warning. The instructions are not sent
 on every call. A section after the agent's instructions lists each chosen skill's name and description,
 and the model gets one tool, `load_skill`, that answers a skill's instructions. A long procedure
 then costs tokens only in the runs that need it. A skill saved before 0.33.0, in three fields, works as
