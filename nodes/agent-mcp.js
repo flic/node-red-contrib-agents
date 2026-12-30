@@ -9,8 +9,9 @@
 //            a hal2 event handler), called in-process without a token;
 //   remote — a server over Streamable HTTP, with headers as a credential (${ENV} allowed), OAuth
 //            with an agent identity (lib/oauth.js) — the server's own, or the one of the agent that
-//            asks (the agent node's Identity), one connection each — or OAuth as one person, who
-//            logs in once with a code (lib/user-auth.js).
+//            asks (the agent node's Identity), one connection each — or OAuth with delegated access:
+//            the login of the person asking, one connection each, picked by the user the message
+//            names (the server's User field, by default msg.conversation.caller; lib/user-auth.js).
 // The MCP Client holds what an agent gets from it: the approved tools (lib/tool-access.js), the
 // prefix, the server's instructions with a text of its own (lib/server-instructions.js), and whether
 // the agent gets the server's skills (lib/mcp-skills.js).
@@ -19,6 +20,7 @@ const { localSource, withAccess, withClosedWorld } = require('../lib/tool-source
 const { createAccess, statusText } = require('../lib/tool-access');
 const { createTokenStore } = require('../lib/token-store');
 const { createRemoteConnection, parseHeaders } = require('../lib/remote-connection');
+const { userFrom } = require('../lib/user-auth');
 const { agentsUsing, statusFor, UNUSED } = require('../lib/resources');
 const { createFlowsStarted } = require('../lib/flows-started');
 const { createUse } = require('../lib/node-use');
@@ -75,9 +77,8 @@ module.exports = function (RED) {
 
     // MCP server (config): one server — in this Node-RED, or remote with its URL, credential and
     // timeout — shared by MCP Client nodes that each choose their own tools from it. The connections
-    // live here: one per identity when the server uses the identity of the agent that asks, one
-    // otherwise. Headers and a person's login belong to the server; an agent identity is either the
-    // server's or the asking agent's.
+    // live here: one per identity when the server uses the identity of the agent that asks, one per
+    // person with delegated access, one otherwise.
     function AgentMcpServer(config) {
         RED.nodes.createNode(this, config);
         const node = this;
@@ -88,15 +89,15 @@ module.exports = function (RED) {
             : config.url) || 'MCP server';
         node.label = label;
         node.needsAgentIdentity = !local && config.auth === 'oauth' && config.identitySource === 'agent';
+        node.delegated = !local && config.auth === 'user';
         const conns = new Map();
         const loginListeners = new Set();
-        // MCP Clients using this server hear about its person's login, to show it in their status.
+        // MCP Clients using this server hear about people's logins, to show it in their status.
         node.onLogin = (h) => { loginListeners.add(h); return () => loginListeners.delete(h); };
 
         // 0.19.0's move: the MCP Client this server was taken out of (movedFrom) still holds the
-        // headers credential and, for a person's login, the key it is kept under. Both are taken
-        // over once, so nothing has to be typed or logged in again. The headers are added to this
-        // node's credentials, which Node-RED writes at the next deploy.
+        // headers credential. It is taken over once, so nothing has to be typed again, and added to
+        // this node's credentials, which Node-RED writes at the next deploy.
         const from = !local && String(config.movedFrom || '').trim();
         if (from && config.auth === 'headers' && !(node.credentials && node.credentials.headers)) {
             const old = typeof RED.nodes.getCredentials === 'function' ? RED.nodes.getCredentials(from) : null;
@@ -108,26 +109,48 @@ module.exports = function (RED) {
                 node.log('Took over the headers of ' + from);
             }
         }
-        if (from && config.auth === 'user') {
-            try {
-                const store = tokens();
-                const old = store.get(from);
-                if (old && !store.get(node.id)) {
-                    store.set(node.id, old);
-                    store.delete(from);
-                    node.log('Took over the login kept for ' + from);
-                }
-            } catch (e) {
-                node.warn('Could not take over the login of ' + from + ': ' + e.message);
-            }
-        }
-
         // Unmarked tools as the node says: the open world (MCP's default) or systems of our own.
         const world = s => (config.unsaidWorld === 'closed' ? withClosedWorld(s) : s);
 
-        // The connection for an agent with identity `agentIdentity` (an Agent identity node's id).
-        // Throws when there is none to be had; the MCP Client shows the reason.
-        node.connectionFor = (agentIdentity) => {
+        const connect = (key, identity, person) => {
+            if (conns.has(key)) return conns.get(key);
+            const c = createRemoteConnection({
+                RED, owner: node, config, label, identity, person, tokens, key: person ? loginKey(person) : node.id,
+                onLogin: s => { for (const h of [...loginListeners]) h(s); }
+            });
+            c.source = world(c.source);
+            conns.set(key, c);
+            return c;
+        };
+
+        // People's logins at this server, kept under the node's id and the user the message names.
+        const loginKey = user => node.id + ':' + user;
+        const userField = String(config.user || '').trim() || 'conversation.caller';
+        // The user of a message, or '' — also when the field's parent is missing.
+        node.userOf = (msg) => {
+            try { return userFrom(RED.util.getMessageProperty(msg || {}, userField), label); } catch { return ''; }
+        };
+        if (node.delegated) {
+            node.logins = {
+                list: () => {
+                    const store = tokens();
+                    return store.keys().filter(k => k.startsWith(loginKey(''))).map(k => store.get(k))
+                        .map(l => ({ user: l.user, account: l.sub, scope: l.scope, savedAt: l.savedAt }));
+                },
+                logout: (user) => {
+                    const c = conns.get(user);
+                    if (!c) return tokens().delete(loginKey(user));
+                    conns.delete(user);
+                    c.login.logout();
+                    c.close();
+                }
+            };
+        }
+
+        // The connection for an agent with identity `agentIdentity` (an Agent identity node's id), asked
+        // with the message `msg`, which names the user. Throws when there is none to be had; the MCP
+        // Client shows the reason.
+        node.connectionFor = (agentIdentity, msg) => {
             if (local) {
                 if (!config.provider) throw new Error('No MCP server chosen in ' + label);
                 if (!conns.has('')) {
@@ -142,26 +165,23 @@ module.exports = function (RED) {
                 if (!agentIdentity) throw new Error(label + ' uses the identity of the agent, and this agent has none');
                 key = identity = agentIdentity;
             }
-            if (conns.has(key)) return conns.get(key);
-            const c = createRemoteConnection({
-                RED, owner: node, config, label, identity, tokens, key: node.id,
-                onLogin: s => { for (const h of [...loginListeners]) h(s); }
-            });
-            c.source = world(c.source);
-            conns.set(key, c);
-            return c;
+            if (node.delegated) {
+                const user = userFrom(node.userOf(msg), label);
+                return connect(user, identity, user);
+            }
+            return connect(key, identity);
         };
-        if (!local && config.auth === 'user') {
-            node.userLogin = {
-                status: () => node.connectionFor('').login.status(),
-                start: () => node.connectionFor('').login.start(),
-                logout: () => {
-                    const c = node.connectionFor('');
-                    c.login.logout();
-                    c.client.close().catch(() => {});
-                }
-            };
-        }
+        // For the editor's lists, where nobody asks: with delegated access the latest login made here.
+        // Only the server's tools, instructions and skills are read with it.
+        node.editorConnection = (agentIdentity) => {
+            if (!node.delegated) return node.connectionFor(agentIdentity);
+            const latest = node.logins.list().sort((a, b) => b.savedAt - a.savedAt)[0];
+            if (!latest) {
+                throw new Error('Nobody has logged in to ' + label + ' yet: ask an agent something that needs it, and use '
+                    + 'the link in the answer.');
+            }
+            return connect(latest.user, config.identity, latest.user);
+        };
         node.on('close', function (done) {
             Promise.all([...conns.values()].map(c => (typeof c.close === 'function' ? c.close() : null)))
                 .then(() => done(), () => done());
@@ -189,10 +209,10 @@ module.exports = function (RED) {
             return s;
         };
         const label = () => { try { return config.name || serverNode().label; } catch { return config.name || node.id; } };
-        // The connection for the agent that asks: agentCtx = { identity, agent } from the agent node.
+        // The connection for the agent that asks: agentCtx = { identity, agent, msg } from the agent node.
         const conn = (agentCtx) => {
             if (error) throw error;
-            return serverNode().connectionFor(agentCtx && agentCtx.identity);
+            return serverNode().connectionFor(agentCtx && agentCtx.identity, agentCtx && agentCtx.msg);
         };
         const unavailable = (e) => ({
             label: label(),
@@ -277,7 +297,10 @@ module.exports = function (RED) {
             const withId = agents.find(a => a.identity);
             return { agents, identity: withId ? withId.identity : '', agent: withId ? (withId.name || withId.id) : '' };
         };
-        const editorConn = () => conn(usedBy());
+        const editorConn = () => {
+            if (error) throw error;
+            return serverNode().editorConnection(usedBy().identity);
+        };
         node.agentIdentity = () => usedBy().identity;
 
         // The instructions as the server gives them, for the editor.
@@ -300,7 +323,9 @@ module.exports = function (RED) {
 
         // What the lists and calls of an agent (or the node's own list) say: to the status and the output.
         const serverOf = () => { try { return serverNode(); } catch { return {}; } };
-        const identityOf = agentCtx => (serverOf().needsAgentIdentity && agentCtx && agentCtx.identity) || '';
+        // The state is told per connection: the agent's identity, or the person with delegated access.
+        const identityOf = agentCtx => (serverOf().delegated ? serverOf().userOf(agentCtx && agentCtx.msg)
+            : serverOf().needsAgentIdentity && agentCtx && agentCtx.identity) || '';
         const about = agentCtx => ({ client: label(), server: serverOf().label || '', ...(agentCtx && agentCtx.agent ? { agent: agentCtx.agent } : {}) });
         const listed = (tools, agentCtx) => {
             const s = access.summarize(tools);
@@ -325,7 +350,7 @@ module.exports = function (RED) {
             called: (c, ctx) => events.call({ ...about(agentCtx), ...(ctx && ctx.caller ? { caller: ctx.caller } : {}), ...c }, ctx && ctx.correlationId)
         });
 
-        // The server's person's login, waiting or missing; once made, the tools are listed again.
+        // A person's login, waiting or missing; once made, the status counts it.
         function showLogin(s, person, agentCtx) {
             if (s.state === 'pending' || s.state === 'login') {
                 events.server(identityOf(agentCtx), 'login', { ...about(agentCtx), ...(person ? { person } : {}), ...(s.error ? { reason: s.error } : {}) });
@@ -339,7 +364,7 @@ module.exports = function (RED) {
         if (!error) {
             try {
                 const s = serverNode();
-                if (s.userLogin) offLogin = s.onLogin(st => showLogin(st, String(s.connectionFor('').person || '')));
+                if (s.delegated) offLogin = s.onLogin(st => showLogin(st, st.person));
             } catch { /* shown by the status */ }
         }
 
@@ -348,7 +373,8 @@ module.exports = function (RED) {
         // their own nodes start, which may be after this one. On a server that uses the agent's
         // identity, the tools are listed as the first agent that uses it, and an agent without an identity
         // is named. A server that answers but that no agent has chosen says so instead; one that does
-        // not answer still says what is wrong.
+        // not answer still says what is wrong. With delegated access nobody asks here, so nobody's login
+        // is used: the status says how many have one.
         const refreshStatus = async () => {
             if (error) return;
             let u;
@@ -358,6 +384,11 @@ module.exports = function (RED) {
                     const missing = u.agents.filter(a => !a.identity).map(a => a.name || a.id);
                     if (missing.length) return use.show({ fill: 'red', shape: 'ring', text: 'no identity: ' + missing.join(', ') });
                     if (!u.identity) return use.show(UNUSED);
+                }
+                if (serverNode().delegated) {
+                    const n = serverNode().logins.list().length;
+                    return use.show(statusFor(RED, node, n ? { fill: 'green', shape: 'dot', text: n + ' logged in' }
+                        : { fill: 'grey', shape: 'ring', text: 'nobody logged in yet' }));
                 }
                 listed(await conn(u).source.list(undefined, { refresh: true }), { identity: u.identity });
             } catch (e) {
@@ -447,7 +478,7 @@ module.exports = function (RED) {
             }
         }
         try {
-            const c = s.connectionFor(identity);
+            const c = s.editorConnection(identity);
             const tools = await c.source.list(undefined, { refresh: true });
             let instructions = '';
             try { instructions = c.served && typeof c.served.instructions === 'function' ? await c.served.instructions() : ''; } catch { /* shown as none */ }
@@ -458,34 +489,25 @@ module.exports = function (RED) {
         }
     });
 
-    // A person's login (OAuth as a user): its state, a code to log in with, and logging out.
-    function loginOf(req, res) {
+    // Delegated access: who has logged in at the server, and forgetting a login. A login is made from
+    // the link in an answer, by the one who asked.
+    function loginsOf(req, res) {
         const n = RED.nodes.getNode(req.params.id);
-        if (!n || !n.userLogin) {
-            res.status(404).json({ error: 'Deploy the MCP server node with OAuth (a person\'s login) first.' });
+        if (!n || !n.logins) {
+            res.status(404).json({ error: 'Deploy the MCP server node with OAuth (delegated access) first.' });
             return null;
         }
-        return n.userLogin;
+        return n.logins;
     }
-    RED.httpAdmin.get('/ftb-agent-mcp/:id/login', RED.auth.needsPermission('flows.read'), function (req, res) {
-        const l = loginOf(req, res);
-        if (l) res.json(l.status());
+    RED.httpAdmin.get('/ftb-agent-mcp-server/:id/logins', RED.auth.needsPermission('flows.read'), function (req, res) {
+        const l = loginsOf(req, res);
+        if (l) res.json({ logins: l.list() });
     });
-    RED.httpAdmin.post('/ftb-agent-mcp/:id/login', RED.auth.needsPermission('flows.write'), async function (req, res) {
-        const l = loginOf(req, res);
+    RED.httpAdmin.delete('/ftb-agent-mcp-server/:id/logins', RED.auth.needsPermission('flows.write'), function (req, res) {
+        const l = loginsOf(req, res);
         if (!l) return;
-        try {
-            await l.start();
-            res.json(l.status());
-        } catch (e) {
-            res.status(502).json({ error: e.message });
-        }
-    });
-    RED.httpAdmin.delete('/ftb-agent-mcp/:id/login', RED.auth.needsPermission('flows.write'), function (req, res) {
-        const l = loginOf(req, res);
-        if (!l) return;
-        l.logout();
-        res.json(l.status());
+        l.logout(String(req.query.user || ''));
+        res.json({ logins: l.list() });
     });
 };
 

@@ -60,7 +60,7 @@ module.exports = function (RED) {
                     return done();
                 }
                 const who = conv.caller ? read(conv.caller, conv.callerType, msg) : undefined;
-                const caller = who === undefined || who === null || who === '' || typeof who === 'object' ? 'anonymous' : String(who);
+                const caller = who === undefined || who === null || who === '' || typeof who === 'object' ? '' : String(who).trim();
                 if (thread && conv.resetPattern && conv.resetPattern.test(text.trim())) {
                     await conv.engine.reset(thread, caller);
                     node.send([null, eventFrom(msg, 'reset', { payload: conv.resetText, typing: false })]);

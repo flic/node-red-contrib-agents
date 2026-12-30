@@ -149,7 +149,7 @@ function createAgent(RED, config) {
 // An MCP Client node (nodes/agent-mcp.js), registered as a live instance under its id.
 // The connection is the MCP server config node's (0.19.0): a config with one of its own (connection,
 // provider, url, auth …) gets a server node of its own, 'mcps-' + id, made first and registered.
-const SERVER_KEYS = ['connection', 'provider', 'url', 'auth', 'identity', 'identitySource', 'scope', 'person', 'personSub',
+const SERVER_KEYS = ['connection', 'provider', 'url', 'auth', 'identity', 'identitySource', 'scope', 'user',
     'timeout', 'cacheSeconds', 'credentials'];
 function createMcpServerNode(RED, nodes, config) {
     const node = new EventEmitter();
@@ -277,7 +277,7 @@ describe('ftb-agent node', function () {
         c.stop();
     });
 
-    it('takes a note and a turn without jwtClaims: the note has no caller, the turn is anonymous', async function () {
+    it('takes a note and a turn without jwtClaims: the note has no caller, and the turn\'s is empty', async function () {
         const m = model(req => ({ role: 'assistant', content: 'answer ' + req.messages.length }));
         const RED = red({ model1: m });
         const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
@@ -287,7 +287,7 @@ describe('ftb-agent node', function () {
             () => {}, err => { if (err) errors.push(err); resolve(); }));
         assert.deepStrictEqual(errors, []);
         const out = await c.done((await run(node, await c.say({ payload: 'what?', sessionId: 's' }))).msg);
-        assert.strictEqual(out.conversation.caller, 'anonymous');
+        assert.strictEqual(out.conversation.caller, '');
         const asked = m.seen[0].messages[1].content;
         assert.ok(asked.includes('Briefing sent.') && asked.endsWith('what?'), asked);
         c.stop();
@@ -865,32 +865,6 @@ describe('ftb-agent-mcp node', function () {
         return n.agentToolSource().list().then(() => assert.fail('listed'), e => assert.match(e.message, /moved there in 0\.19\.0/));
     });
 
-    it('takes over a person\'s login kept under the MCP Client\'s id, once', function () {
-        const fs = require('node:fs');
-        const os = require('node:os');
-        const { createTokenStore } = require('../lib/token-store');
-        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ftb-agent-adopt-'));
-        try {
-            createTokenStore({ dir, secret: 'cs' }).set('ag-tools-inbox', { refreshToken: 'r1', sub: 'sub-peggy' });
-            const nodes = {};
-            const RED = red(nodes, []);
-            RED.settings = { userDir: dir, credentialSecret: 'cs' };
-            delete require.cache[require.resolve(AGENT_MCP)];
-            require(AGENT_MCP)(RED);
-            const cfg = { id: 'mcps-inbox', url: 'https://inbox.example/mcp', auth: 'user', identity: 'ident', person: 'peggy',
-                personSub: 'sub-peggy', movedFrom: 'ag-tools-inbox' };
-            createMcpServerNode(RED, nodes, cfg);
-            const after = createTokenStore({ dir, secret: 'cs' });
-            assert.strictEqual(after.get('mcps-inbox').refreshToken, 'r1');
-            assert.strictEqual(after.get('ag-tools-inbox'), null);
-            after.set('ag-tools-inbox', { refreshToken: 'stale' });
-            createMcpServerNode(RED, nodes, cfg);
-            assert.strictEqual(createTokenStore({ dir, secret: 'cs' }).get('mcps-inbox').refreshToken, 'r1');
-        } finally {
-            fs.rmSync(dir, { recursive: true, force: true });
-        }
-    });
-
     it('takes over the headers of the MCP Client it was moved from, and keeps its own', function () {
         const nodes = {};
         const RED = red(nodes, []);
@@ -936,26 +910,45 @@ describe('ftb-agent-mcp node', function () {
     });
 });
 
-describe('ftb-agent with an MCP Client logged in as a person', function () {
+describe('ftb-agent with delegated access', function () {
     const fs = require('node:fs');
     const os = require('node:os');
     const { createClientCredentials } = require('../lib/oauth');
+    const { createTokenStore } = require('../lib/token-store');
+    const ISS = 'https://id.example';
+    const jwt = c => 'h.' + Buffer.from(JSON.stringify(c)).toString('base64url') + '.s';
     let dir;
     let orig;
+    let reached;       // the sub each request to the MCP server was made as
+    let codes;         // device codes asked for
     beforeEach(function () {
         dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ftb-agent-login-'));
         orig = globalThis.fetch;
+        reached = [];
+        codes = 0;
         globalThis.fetch = async (url, init) => {
             const j = (b, status) => new Response(JSON.stringify(b), { status: status || 200, headers: { 'content-type': 'application/json' } });
-            if (url === 'https://id.example/.well-known/openid-configuration') {
-                return j({ issuer: 'https://id.example', token_endpoint: 'https://id.example/token',
-                    device_authorization_endpoint: 'https://id.example/device/authorize' });
+            if (url === ISS + '/.well-known/openid-configuration') {
+                return j({ issuer: ISS, token_endpoint: ISS + '/token', device_authorization_endpoint: ISS + '/device/authorize' });
             }
-            if (url === 'https://id.example/device/authorize') {
-                return j({ device_code: 'dc', user_code: 'WXYZ-9876', verification_uri_complete: 'https://id.example/device?code=WXYZ-9876',
+            if (url === ISS + '/device/authorize') {
+                codes++;
+                return j({ device_code: 'dc', user_code: 'WXYZ-9876', verification_uri_complete: ISS + '/device?code=WXYZ-9876',
                     expires_in: 900, interval: 5 });
             }
-            if (url === 'https://id.example/token') return j({ error: 'authorization_pending' }, 400);
+            if (url === ISS + '/token') {
+                const form = new URLSearchParams(String(init.body));
+                if (form.get('grant_type') !== 'refresh_token') return j({ error: 'authorization_pending' }, 400);
+                const sub = form.get('refresh_token').replace(/^rt-/, '');
+                return j({ access_token: jwt({ sub }), token_type: 'Bearer', expires_in: 3600, refresh_token: 'rt-' + sub });
+            }
+            if (url === 'https://inbox.example/mcp' && init.headers.Authorization) {
+                reached.push(JSON.parse(Buffer.from(init.headers.Authorization.split('.')[1], 'base64url')).sub);
+                const { id, method } = JSON.parse(init.body);
+                if (id === undefined) return new Response(null, { status: 202 });
+                return j({ jsonrpc: '2.0', id, result: method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: {} }
+                    : method === 'tools/list' ? { tools: [{ name: 'list_mail' }] } : { content: [{ type: 'text', text: 'mail' }] } });
+            }
             return new Response('no', { status: 404 });
         };
     });
@@ -964,43 +957,124 @@ describe('ftb-agent with an MCP Client logged in as a person', function () {
         fs.rmSync(dir, { recursive: true, force: true });
     });
 
-    async function ask(caller) {
-        const m = model([{ role: 'assistant', content: 'Inkorgen kräver inloggning.' }]);
-        const id = createClientCredentials({ issuer: 'https://id.example', clientId: 'nr', clientSecret: 's' });
+    const kept = () => createTokenStore({ dir, secret: 'cs' });
+    const saveLogin = (user, sub) => kept().set('mcps-inbox:' + user, { refreshToken: 'rt-' + sub, user, sub });
+
+    function world(server) {
+        const m = model([{ role: 'assistant', content: 'Svar.' }, { role: 'assistant', content: 'Svar.' }]);
+        const id = createClientCredentials({ issuer: ISS, clientId: 'nr', clientSecret: 's' });
         const nodes = { model1: m, ident: { oauthClient: () => id } };
         const RED = red(nodes, [
             { id: 'inbox', type: 'ftb-agent-mcp', wires: [] },
             { id: 'agent1', type: 'ftb-agent', tools: ['inbox'] }
         ]);
         RED.settings = { userDir: dir, credentialSecret: 'cs' };
-        const mcp = createMcpNode(RED, nodes, { id: 'inbox', name: 'Inbox', connection: 'remote', url: 'https://inbox.example/mcp',
-            auth: 'user', identity: 'ident', scope: 'mcp:inbox', person: 'peggy', personSub: 'sub-peggy', access: { mode: 'all' } });
-        const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
-        const c = conversation(RED, { caller, callerType: 'str', language: 'sv' });
-        const { msg } = await run(node, await c.say({ payload: 'nya mejl?', sessionId: 's' }));
+        const mcp = createMcpNode(RED, nodes, Object.assign({ id: 'inbox', name: 'Inbox', connection: 'remote', url: 'https://inbox.example/mcp',
+            auth: 'user', identity: 'ident', scope: 'mcp:inbox', access: { mode: 'all' } }, server));
+        return { m, nodes, RED, mcp, server: nodes['mcps-inbox'] };
+    }
+    async function ask(w, caller, msg) {
+        const node = createAgent(w.RED, { prefixTime: false, instructions: 'x' });
+        const c = conversation(w.RED, { caller, callerType: 'str', language: 'sv' });
+        const out = await run(node, await c.say(Object.assign({ payload: 'nya mejl?', sessionId: 's' }, msg)));
         c.stop();
-        mcp.emit('close', () => {});
-        return { msg, m, mcp };
+        return out.msg;
     }
 
-    it('ends the person\'s answer with the login link, written by the node, and tells the model so', async function () {
-        const { msg, m, mcp } = await ask('peggy');
-        assert.match(msg.payload, /^Inkorgen kräver inloggning\.\n\nLogga in för Inbox: https:\/\/id\.example\/device\?code=WXYZ-9876 \(kod WXYZ-9876, gäller till \d\d:\d\d\)$/);
-        assert.match(m.seen[0].messages[0].content, /Not available: peggy is not logged in to Inbox\. A login link/);
-        assert.deepStrictEqual(msg.agent.logins.map(l => [l.server, l.person, l.offered]), [['Inbox', 'peggy', true]]);
-        assert.deepStrictEqual(mcp._status, { fill: 'yellow', shape: 'ring', text: 'waiting for peggy to log in' });
+    it('uses the login bound to the conversation\'s caller, whichever account it was made with', async function () {
+        saveLogin('peggy', 'sub-peapod');
+        saveLogin('fredrik', 'sub-fredrik');
+        const w = world();
+        await ask(w, 'fredrik');
+        assert.deepStrictEqual([...new Set(reached)], ['sub-fredrik']);
+        reached.length = 0;
+        await ask(w, 'peggy', { jwtClaims: { sub: 'sub-fredrik', preferred_username: 'fredrik' } });
+        assert.deepStrictEqual([...new Set(reached)], ['sub-peapod']);
     });
 
-    it('gives anyone else no link, only that the person has to log in', async function () {
-        const { msg, m } = await ask('fredrik');
-        assert.strictEqual(msg.payload, 'Inkorgen kräver inloggning.\n\nPeggy behöver logga in för Inbox innan den kan användas.');
-        assert.match(m.seen[0].messages[0].content, /only peggy can/);
-        assert.ok(!/WXYZ/.test(JSON.stringify(msg)));
+    it('gives a question without a caller nobody\'s access and no login, whatever its claims say', async function () {
+        saveLogin('peggy', 'sub-peggy');
+        const w = world();
+        const msg = await ask(w, '', { jwtClaims: { sub: 'sub-peggy', preferred_username: 'peggy' } });
+        assert.deepStrictEqual([reached, codes], [[], 0]);
+        assert.strictEqual(msg.payload, 'Svar.');
+        assert.match(w.m.seen[0].messages[0].content, /Not available: Inbox is only used with the access of the person asking/);
+        assert.deepStrictEqual(msg.agent.warnings, []);
+    });
+
+    it('reads the user from the field chosen on the server, and only from there', async function () {
+        saveLogin('peggy', 'sub-peggy');
+        saveLogin('fredrik', 'sub-fredrik');
+        await ask(world({ user: 'who.name' }), 'fredrik', { who: { name: 'peggy' } });
+        assert.deepStrictEqual([...new Set(reached)], ['sub-peggy']);
+        reached.length = 0;
+        for (const who of [undefined, { name: '' }, { name: ' ' }, { name: { a: 1 } }]) {
+            await ask(world({ user: 'who.name' }), 'fredrik', who ? { who } : {});
+        }
+        assert.deepStrictEqual(reached, []);
+    });
+
+    it('takes a caller a flow has set, without a Conversation', async function () {
+        saveLogin('peggy', 'sub-peggy');
+        const w = world();
+        const { msg } = await run(createAgent(w.RED, { prefixTime: false, instructions: 'x' }), { payload: 'digest', conversation: { caller: 'peggy' } });
+        assert.strictEqual(msg.payload, 'Svar.');
+        assert.deepStrictEqual([...new Set(reached)], ['sub-peggy']);
+    });
+
+    it('offers the one asking a login when they have none, though another has', async function () {
+        saveLogin('fredrik', 'sub-fredrik');
+        const w = world();
+        const msg = await ask(w, 'peggy');
+        assert.match(msg.payload, /^Svar\.\n\nLogga in för Inbox: https:\/\/id\.example\/device\?code=WXYZ-9876 \(kod WXYZ-9876, gäller till \d\d:\d\d\)$/);
+        assert.match(w.m.seen[0].messages[0].content, /Not available: peggy is not logged in to Inbox\. A login link/);
+        assert.deepStrictEqual(msg.agent.logins.map(l => [l.server, l.person, l.offered]), [['Inbox', 'peggy', true]]);
+        assert.deepStrictEqual(w.mcp._status, { fill: 'yellow', shape: 'ring', text: 'waiting for peggy to log in' });
+        assert.deepStrictEqual(reached, []);
+        w.server.emit('close', () => {});
+    });
+
+    it('lists who has logged in and with which account, without a token, and forgets a login', function () {
+        saveLogin('peggy', 'sub-peapod');
+        saveLogin('fredrik', 'sub-fredrik');
+        kept().set('mcps-other:x', { refreshToken: 'rt-x', user: 'x', sub: 'sub-x' });
+        const w = world();
+        assert.deepStrictEqual(w.server.logins.list().map(l => [l.user, l.account]).sort(), [['fredrik', 'sub-fredrik'], ['peggy', 'sub-peapod']]);
+        assert.ok(!JSON.stringify(w.server.logins.list()).includes('rt-'));
+        w.server.logins.logout('peggy');
+        assert.strictEqual(kept().get('mcps-inbox:peggy'), null);
+        assert.deepStrictEqual(w.server.logins.list().map(l => l.user), ['fredrik']);
+        assert.ok(kept().get('mcps-other:x'));
+    });
+
+    it('answers the editor who has logged in, and logs out by user', function () {
+        saveLogin('peggy', 'sub-peggy');
+        const w = world();
+        const routes = {};
+        const at = m => (url, auth, h) => { routes[m + ' ' + url] = h; };
+        w.RED.httpAdmin = { get: at('GET'), post: at('POST'), delete: at('DELETE') };
+        delete require.cache[require.resolve(AGENT_MCP)];
+        require(AGENT_MCP)(w.RED);
+        const call = (route, id, query) => {
+            const res = { code: 200, status(c) { this.code = c; return this; }, json(b) { this.body = b; } };
+            routes[route]({ params: { id }, query: query || {} }, res);
+            return res;
+        };
+        const URL_ = '/ftb-agent-mcp-server/:id/logins';
+        assert.deepStrictEqual(call('GET ' + URL_, 'mcps-inbox').body.logins.map(l => l.user), ['peggy']);
+        assert.deepStrictEqual(call('DELETE ' + URL_, 'mcps-inbox', { user: 'peggy' }).body, { logins: [] });
+        assert.strictEqual(call('GET ' + URL_, 'inbox').code, 404);
+    });
+
+    it('fetches the tools for the editor with a kept login, and says so when there is none', async function () {
+        await assert.rejects(world().mcp.listAllTools({ refresh: true }), /Nobody has logged in to Inbox yet/);
+        saveLogin('fredrik', 'sub-fredrik');
+        assert.deepStrictEqual((await world().mcp.listAllTools({ refresh: true })).map(t => t.name), ['list_mail']);
     });
 
     it('leaves the line of an orchestrator\'s task to the agent that sums up, which has the same correlation id', async function () {
         const logins = require('../lib/logins');
-        logins.register('corr-d', { key: 'inbox', label: 'Inbox', person: 'peggy' });
+        logins.register('corr-d', { key: 'inbox', label: 'Inbox', person: 'peggy', url: 'https://id.example/d', code: 'K', expiresAt: 0 });
         const m = model(req => ({ role: 'assistant', content: 'svar ' + req.messages.length }));
         const RED = red({ model1: m });
         const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
@@ -1009,7 +1083,7 @@ describe('ftb-agent with an MCP Client logged in as a person', function () {
         assert.strictEqual(task.msg.payload, 'svar 2');
         const sum = await run(node, { payload: 'The question: nya mejl?\n\nThe specialists answered:\n\n## Peapod\nsvar 2', correlationId: 'corr-d',
             _dispatchId: 'd2', dispatch: { mode: 'orchestrator', kind: 'summary', question: 'nya mejl?' } });
-        assert.match(sum.msg.payload, /\n\nPeggy needs to log in for Inbox before it can be used\.$/);
+        assert.match(sum.msg.payload, /\n\nLog in for Inbox: https:\/\/id\.example\/d \(code K, /);
     });
 });
 
@@ -1378,7 +1452,7 @@ describe('ftb-agent confirmation', function () {
     });
 
     it('refuses such a call without a conversation or an approval flow', async function () {
-        for (const msg of [{ payload: 'restart web' }]) {
+        for (const msg of [{ payload: 'restart web' }, { payload: 'restart web', conversation: { caller: 'peggy' } }]) {
             const { node, m, calls, c } = setup([restart({}, null), said('I would restart web.')]);
             open.push(c);
             const r = await runAll(node, msg);

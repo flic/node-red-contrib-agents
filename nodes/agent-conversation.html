@@ -82,12 +82,14 @@
     suits a channel that is one person's, such as one person's chat. Everything below is per caller and
     thread, so two people who happen to use the same thread neither wait for each other's turns nor
     share a memory. Set here, not on Conversation In, because every Conversation In of this
-    conversation must read the caller the same way. Missing or empty: <em>anonymous</em>. Notes
+    conversation must read the caller the same way. Missing: the caller is empty, and such
+    messages share one memory per thread. Notes
     belong to the thread, whoever asks next.</p>
     <p>The caller is also the name the agents use for who asks: the model endpoint's <code>user</code>,
     <code>{{user}}</code>, and <code>msg.caller</code> for local tools. <code>jwtClaims.preferred_username</code>
     gives MCP callers a readable name that matches a chat channel's person, such as
-    <code>spectrum.person</code> from iMessage.</p>
+    <code>spectrum.person</code> from iMessage. An MCP server with delegated access uses the login of the
+    caller, so give one person the same name in every channel.</p>
 
     <h3>Per caller and thread</h3>
     <p>The thread is what Conversation In says belongs together: an MCP caller's session, a chat.</p>

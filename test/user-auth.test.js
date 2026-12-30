@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createClientCredentials } = require('../lib/oauth');
-const { createUserAuth, loginSource, isPerson, loginScope, DEVICE_GRANT } = require('../lib/user-auth');
+const { createUserAuth, loginSource, loginScope, DEVICE_GRANT } = require('../lib/user-auth');
 const { createMcpClient } = require('../lib/mcp-client');
 const { remoteSource } = require('../lib/tool-source');
 const { createTokenStore, memoryStore } = require('../lib/token-store');
@@ -114,7 +114,7 @@ function setup(w, extra) {
     const id = createClientCredentials({ issuer: ISSUER, clientId: 'nr', clientSecret: 'hemligt', fetch: w.fetch, now: c.now });
     const changes = [];
     const login = createUserAuth(Object.assign({ url: MCP, scope: 'mcp:inbox', identity: () => id, store, key: 'node1',
-        person: 'peggy', sub: PEGGY, fetch: w.fetch, now: c.now, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout,
+        person: 'peggy', fetch: w.fetch, now: c.now, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout,
         onChange: s => changes.push(s.state) }, extra && extra.auth));
     const client = createMcpClient({ url: MCP, auth: login, fetch: w.fetch });
     return { c, store, id, login, client, changes };
@@ -167,17 +167,28 @@ describe('lib/user-auth', function () {
         assert.strictEqual(c.waiting, 0);
     });
 
-    it('throws away a login made with another account', async function () {
-        const w = world({ approvedAs: 'sub-fredrik' });
-        const { c, store, login, client } = setup(w);
+    it('keeps a login made with any account, and says which', async function () {
+        const w = world({ approvedAs: 'sub-peapod' });
+        const { c, store, login } = setup(w);
         await login.start();
         await c.tick();
         await c.tick();
         const s = login.status();
-        assert.strictEqual(s.state, 'login');
-        assert.match(s.error, /made as sub-fredrik, not as peggy \(sub-peggy\)/);
+        assert.deepStrictEqual([s.state, s.person, s.sub], ['ok', 'peggy', 'sub-peapod']);
+        assert.deepStrictEqual([store.get('node1').user, store.get('node1').sub], ['peggy', 'sub-peapod']);
+    });
+
+    it('throws the login away when a refresh answers for another account', async function () {
+        const w = world();
+        const { c, store, login } = setup(w);
+        await login.start();
+        await c.tick();
+        await c.tick();
+        store.set('node1', Object.assign(store.get('node1'), { sub: 'sub-fredrik' }));
+        c.advance(3600000);
+        await assert.rejects(login.headers(), e => e.code === 'wrong_account');
         assert.strictEqual(store.get('node1'), null);
-        await assert.rejects(client.listTools(), e => e.code === 'login_required');
+        assert.strictEqual(login.status().state, 'login');
     });
 
     it('refreshes before expiry with one request for parallel calls, and keeps the rotated token at once', async function () {
@@ -228,40 +239,21 @@ describe('lib/user-auth', function () {
         const { login } = setup(world({ device: false }));
         await assert.rejects(login.start(), e => e.code === 'no_device_flow');
     });
-
-    it('refuses to be made without the person\'s sub', function () {
-        const w = world();
-        assert.throws(() => setup(w, { auth: { sub: '' } }), e => e.code === 'config');
-    });
 });
 
 describe('lib/user-auth loginSource and lib/logins', function () {
-    it('knows the person by name, by sub as the caller, or by the caller\'s token', function () {
-        assert.ok(isPerson({ caller: 'Peggy' }, 'peggy', PEGGY));
-        assert.ok(isPerson({ caller: PEGGY }, 'peggy', PEGGY));
-        assert.ok(isPerson({ claims: { sub: PEGGY } }, 'peggy', PEGGY));
-        assert.ok(!isPerson({ caller: 'fredrik', claims: { sub: 'sub-fredrik' } }, 'peggy', PEGGY));
-        assert.ok(!isPerson(undefined, 'peggy', PEGGY));
-    });
-
-    it('offers the person a link, tells anyone else the person has to log in, and asks nobody without a run', async function () {
+    it('offers the one asking a link, and asks nobody without a run', async function () {
         const w = world();
         const { login, client } = setup(w);
-        const source = loginSource(remoteSource(client, 'Inbox'), { login, person: 'peggy', sub: PEGGY, label: 'Inbox',
+        const source = loginSource(remoteSource(client, 'Inbox'), { login, person: 'peggy', label: 'Inbox',
             key: 'node1', register: logins.register });
 
-        // The node's own status: no caller, no code asked for.
+        // The editor's list: no run, no code asked for.
         await assert.rejects(source.list(undefined, {}), e => e.code === 'login_required');
         assert.strictEqual(w.state.forms.length, 0);
 
-        // Fredrik asks: no link, no code.
-        await assert.rejects(source.list(undefined, { ctx: { caller: 'fredrik', correlationId: 'c1' } }),
-            e => e.code === 'login_required' && /only peggy can/.test(e.message));
-        assert.strictEqual(w.state.forms.length, 0);
-        assert.deepStrictEqual(logins.lines(logins.take('c1'), 'sv'), ['Peggy behöver logga in för Inbox innan den kan användas.']);
-
-        // Peggy asks: a link, for the agent to add; the model is told not to write one.
-        const r = await source.call('list_mail', {}, { caller: 'peggy', correlationId: 'c2' });
+        // In a run: a link, for the agent to add; the model is told not to write one.
+        const r = await source.call('list_mail', {}, { correlationId: 'c2' });
         assert.ok(r.isError);
         assert.match(r.content[0].text, /added at the end of your answer automatically/);
         const items = logins.take('c2');

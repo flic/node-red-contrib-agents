@@ -132,15 +132,16 @@ module.exports = function (RED) {
         // MCP Clients that pass their server's instructions on (0.17.0) add a skill or a knowledge
         // block; the nodes' own skills and knowledge come first when two share a name. The skills the
         // servers themselves offer (0.29.0) come beside them, under a name of their own.
-        const resources = async (signal) => {
+        const resources = async (signal, msg) => {
             const sources = [];
             const skills = [];
             const knowledge = [];
             const served = [];
             const offered = [];
             // Who the tools are asked for: an MCP Client on a server that uses the agent's identity
-            // connects as this agent's Identity (0.18.0).
-            const agentCtx = { identity: config.identity || '', agent: name };
+            // connects as this agent's Identity (0.18.0), and one with delegated access as the user
+            // the message names.
+            const agentCtx = { identity: config.identity || '', agent: name, msg };
             const chosen = chosenNodes(RED, node, config.tools);
             for (const n of chosen.nodes) {
                 if (typeof n.agentToolSource === 'function') sources.push(n.agentToolSource(agentCtx));
@@ -190,7 +191,7 @@ module.exports = function (RED) {
         // pending } where pending is set when the conversation has to answer the request.
         async function converse(c) {
             c.shown = new Set();
-            const { sources, skills, skillServers, blocks, warnings: chosenWarnings } = await resources(c.signal);
+            const { sources, skills, skillServers, blocks, warnings: chosenWarnings } = await resources(c.signal, c.msg);
             const all = sources.concat(skills.length || skillServers.size ? [skillSource(skills, skillServers)] : [],
                 c.role === 'orchestrator' ? [reportBackSource()] : []);
             const toolset = await buildToolset(all, c.signal, { reserved: [SEARCH_TOOL, READ_TOOL], ctx: c.toolCtx });
@@ -383,8 +384,9 @@ module.exports = function (RED) {
                 if (!input.trim()) throw new Error('The input is empty');
                 let history = conv && Array.isArray(conv.history) ? conv.history : [];
                 const loadedTools = conv && conv.tools && Array.isArray(conv.tools[node.id]) ? conv.tools[node.id] : [];
-                // A call can wait for the caller's next message only where Conversation Out keeps it.
-                const canPause = !!conv && conv.memory !== false;
+                // A call can wait for the caller's next message only where Conversation Out keeps it; a
+                // flow may set msg.conversation.caller alone, which is no conversation.
+                const canPause = !!conv && !!conv.id && conv.memory !== false;
                 if (conv && !Array.isArray(conv.notes)) conv.notes = [];
 
                 // A call of this agent waiting in the conversation: this message approves it, cancels

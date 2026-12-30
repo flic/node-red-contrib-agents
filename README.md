@@ -36,7 +36,7 @@ Requires Node-RED 4.0 or later on Node.js 22.15 or later.
     request node, with `Authorization` ready in a new node. Each value is a credential (hidden) or an
     environment variable; in a credential, `${NAME}` is replaced by the environment variable `NAME`
     (`Bearer ${MCP_KEY}`). The list is stored as the node's credential, never in the flow. Or
-    **OAuth** with an agent identity, the server's own or the asking agent's, or as a person (below).
+    **OAuth** with an agent identity, the server's own or the asking agent's, or with delegated access (below).
 - **MCP Client** (`ftb-agent-mcp`): the tools of one MCP server, for the agents that have chosen it.
   Its **Server** is an MCP server node (required since 0.19.0).
   - **Output, events** (0.30.0): the server's state when it changes (`ok`, `login`, `error`), new tools
@@ -223,30 +223,37 @@ APIs. The agent then acts with the access granted to it, not with that of whoeve
   refresh token and nothing is written to disk. *Fetch tools* shows whom the token is for, its
   scope and how long it lasts.
 
-### OAuth as a person
+### OAuth with delegated access
 
-*Auth: OAuth (a person's login)* is for servers that let people in and not agents: an allowlist of
+*Auth: OAuth (delegated access)* is for servers that let people in and not agents: an allowlist of
 accounts, or data per account, where an agent's own identity gets refused or sees an empty
-database. One person logs in once, with the device authorization grant (RFC 8628), and the node
-refreshes the token from then on. The Agent identity is then only the OAuth client: in the
+database. The agent acts with the access of the person asking. Each person logs in once at each
+server, with the device authorization grant (RFC 8628), and the node refreshes the token from then
+on. One MCP server node serves everyone. The Agent identity is then only the OAuth client: in the
 authorization server, a confidential client with device code allowed and the servers' scopes
 granted as user access.
 
+*Breaking in 0.38.0:* until then the node held one named person's login (*Person*, *Their sub*), and
+any question that reached the agent used it. Everyone logs in again.
+
+- **User** says who asks: a message property, by default `msg.conversation.caller`, which Conversation
+  In sets in every channel. The only demand is that it has a value; each value has a login of its own.
+  Empty or missing gives no access, and the model is told why and can say so. A flow without a
+  Conversation sets the property itself. A Dispatcher passes on the caller, but not properties of your own.
+- **It is a name, not a proof.** Nothing is verified cryptographically: whoever can change the flows,
+  or is taken for a person by a channel (a guest who says the wake word), acts as them. Give delegated
+  access only to channels you trust to name the person.
 - **One login is one person at one server.** Pocket ID ignores `resource` on refresh (measured), so
-  a person who uses three servers has three MCP Clients and logs in three times.
+  a person who uses three servers logs in three times.
 - **Scope** is the server's own (`mcp:inbox`); `openid offline_access` is added.
-- **Person** is the name the conversation gives the caller (`peggy`, from `msg.spectrum.person`),
-  **Their sub** the person's id at the authorization server (`${ENV}` allowed).
-- **The link goes where the question came from.** When a tool needs the login and the one asking
-  is the person (by name, or by sub for MCP callers), the agent ends its answer with a line holding
-  the link, the code and how long it holds — written by the node, not the model, so it arrives
-  whole in any channel. Anyone else is told the person has to log in, with no link. A delegated
-  task leaves the line to the agent that sums up. `msg.agent.logins` says what was offered.
-- **A login made with another account is thrown away**: the token's `sub` has to be the person's.
-- Without anyone asking — the node's status, a scheduled run without a conversation — nobody is
-  asked to log in: the status turns red, and the answer says the person has to log in.
-- *Log in* in the editor shows the link and code for the person to open on their own phone, and
-  the status follows the login. *Log out* forgets it.
+- **The link goes to the one asking.** The agent ends its answer with a line holding the link, the
+  code and how long it holds — written by the node, not the model. A delegated task leaves the line
+  to the agent that sums up. `msg.agent.logins` says what was offered.
+- **Any account will do**: the caller `peggy` may log in as `peggyPeapod`. Whoever opens the link binds
+  their account to that user, so the link should only reach the one asking. A refresh that answers for
+  another account throws the login away.
+- The editor lists the users and the account each is bound to, with *Log out*. *Fetch tools* lists the tools with the latest
+  login, since nobody asks there.
 - The refresh token rotates on every refresh; the new one is written at once, and only one refresh
   is in flight. It is kept in `.ftb-agents-tokens.json` in Node-RED's user directory, encrypted
   (AES-256-GCM) with the credential secret, mode 0600, written atomically; Node-RED's own
@@ -364,8 +371,7 @@ the server has.
 this Node-RED, or remote with its URL, credential and timeout — and the connections to it. An MCP
 Client keeps only what is its own: the approved tools, *always* and *confirm*, the prefix and the
 instructions. Agents that need different tools from one server then each get their own small MCP
-Client. Headers and
-a person's login belong to the server. With OAuth as an agent identity, the server node chooses
+Client. Headers belong to the server, and so do people's logins (delegated access). With OAuth as an agent identity, the server node chooses
 whose:
 - **the identity of the agent that asks:** the LLM-Agent's *Identity* (an optional field). Each
   identity gets its own token, MCP session and tool list on the server node, since a server may
@@ -375,9 +381,8 @@ whose:
 
 *Breaking in 0.19.0:* an MCP Client no longer has a connection of its own. One saved with one turns
 red (*no MCP server node*) until it is given an MCP server node. To move without typing a credential
-or logging in again, give the new server node `movedFrom` (the MCP Client's id) in the flow: it then
-takes over the client's headers and its person's login when it starts, and the headers are written
-with the next deploy. The MCP Client keeps its old headers credential until it is deployed with an
+again, give the new server node `movedFrom` (the MCP Client's id) in the flow: it then
+takes over the client's headers when it starts, and writes them with the next deploy. The MCP Client keeps its old headers credential until it is deployed with an
 empty one.
 
 **Approved tools.** *Fetch tools* lists what the server offers, marked by MCP's tool hints where the
@@ -432,7 +437,7 @@ source ─▶ [Conversation In] ─▶ [Dispatcher] ─▶ [agents] ─▶ [Conv
 - **Caller** (on the config node) says whose conversation it is: by default `msg.jwtClaims.sub`,
   the verified identity MCP In passes on, or a fixed name for a channel of one person. It lives on
   the config node because every Conversation In of one config must read it the same way. Without
-  one the caller is `anonymous`.
+  one the caller is empty (`anonymous` before 0.38.0).
 - **Thread** says what belongs together: `payload.session` from MCP In, a chat's id.
 - **One turn at a time per caller and thread.** While an agent works on a turn, the same person's
   new messages on that thread wait for the next one, so two runs never write the same conversation
@@ -648,7 +653,7 @@ iMessage                    the turn, from Conversation In to Conversation Out
   run needs.
 - **Approving some of the calls of a round** and not others, and MCP elicitation as a third way
   to ask.
-- **A person's login with authorization code and a callback** (and dynamic client registration),
+- **Delegated access with authorization code and a callback** (and dynamic client registration),
   for authorization servers without device authorization. Device code is in.
 - **Files beside a Skill node's `SKILL.md`, and tools per skill** (offered only once the skill is loaded).
   A skill with files is served by an MCP server for now.

@@ -45,8 +45,6 @@
         "identitySource": "agent",
         "identity": "",
         "scope": "",
-        "person": "",
-        "personSub": "",
         "timeout": "60",
         "cacheSeconds": "300",
         "movedFrom": ""
