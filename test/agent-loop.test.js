@@ -25,7 +25,7 @@ const toolset = (impl) => ({
 });
 
 describe('lib/agent-loop', function () {
-    it('ends the run after the round of a tool whose result carries endTurn, without another model call (0.21.0)', async function () {
+    it('ends the run after the round of a tool whose result carries endTurn, without another model call', async function () {
         const chat = scripted([
             { role: 'assistant', content: null, tool_calls: [toolCall('1', 'get', {}), toolCall('2', 'slow', {})] },
             { role: 'assistant', content: 'never reached' }

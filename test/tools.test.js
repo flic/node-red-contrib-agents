@@ -52,16 +52,16 @@ describe('lib/tools', function () {
     it('puts a source\'s prefix before its tool names and calls the server with the tool\'s own name', async function () {
         const calls = [];
         const ts = await buildToolset([
-            Object.assign(source('haven', [{ name: 'list_flows' }, { name: 'get_flow' }], '', calls), { prefix: 'nodered_haven' }),
-            Object.assign(source('hemma', [{ name: 'list_flows' }], '', calls), { prefix: 'nodered hemma' }),
+            Object.assign(source('server', [{ name: 'list_flows' }, { name: 'get_flow' }], '', calls), { prefix: 'nodered_server' }),
+            Object.assign(source('home', [{ name: 'list_flows' }], '', calls), { prefix: 'nodered home' }),
             source('arcane', [{ name: 'list_containers' }], '', calls)
         ]);
         assert.deepStrictEqual(ts.definitions.map(d => d.function.name),
-            ['nodered_haven__list_flows', 'nodered_haven__get_flow', 'nodered_hemma__list_flows', 'list_containers']);
+            ['nodered_server__list_flows', 'nodered_server__get_flow', 'nodered_home__list_flows', 'list_containers']);
         assert.deepStrictEqual(ts.warnings, []);
-        assert.deepStrictEqual(ts.catalog[1], { label: 'hemma', names: ['nodered_hemma__list_flows'] });
-        await ts.invoke('nodered_hemma__list_flows', {}, {});
-        assert.deepStrictEqual(calls, [['hemma', 'list_flows', {}]]);
+        assert.deepStrictEqual(ts.catalog[1], { label: 'home', names: ['nodered_home__list_flows'] });
+        await ts.invoke('nodered_home__list_flows', {}, {});
+        assert.deepStrictEqual(calls, [['home', 'list_flows', {}]]);
     });
 
     it('builds one toolset from several sources, renaming clashes and routing calls back', async function () {

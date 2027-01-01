@@ -7,8 +7,8 @@
 // The message goes on without the history: msg.conversation keeps { id, thread, caller, turn, isNew }.
 //
 // It acts on its own turns only, as the other Out nodes act on their own reply address, and passes the
-// rest over, counted in the status (0.24.0):
-// - an answer for a dispatcher (msg._dispatchId, 0.21.0): the dispatcher writes the turn with its own
+// rest over, counted in the status:
+// - an answer for a dispatcher (msg._dispatchId): the dispatcher writes the turn with its own
 //   answer, so a specialist's own Conversation Out stays quiet then;
 // - a turn of another Conversation (msg.conversation.source), or a message with no turn at all: so the
 //   answer output of a dispatcher can be wired to the Conversation Out of every channel, without a switch.

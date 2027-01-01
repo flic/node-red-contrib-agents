@@ -4,8 +4,8 @@
 // It holds the turns in progress and the memory (lib/conversation.js); dispatchers and agents only
 // read the memory, from msg.conversation.
 //
-// The memory is in a SQLite database that all Conversation nodes share (0.35.0,
-// lib/conversation-store.js), under the caller and the session. Who the caller is
+// The memory is in a SQLite database that all Conversation nodes share
+// (lib/conversation-store.js), under the caller and the session. Who the caller is
 // (msg.jwtClaims.sub by default) is set here and not on Conversation In: every Conversation In of one
 // conversation must read it the same way, or one person gets two memories.
 
@@ -20,7 +20,7 @@ module.exports = function (RED) {
         RED.nodes.createNode(this, config);
         const node = this;
         // The language of what agents and dispatchers write to the person (status lines, logins, timeouts),
-        // passed on with the turn: English unless Swedish is chosen (0.25.0; Swedish was the default before).
+        // passed on with the turn: English unless Swedish is chosen.
         // The node's own texts do not depend on it.
         const language = config.language === 'sv' ? 'sv' : 'en';
 

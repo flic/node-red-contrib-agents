@@ -1,6 +1,6 @@
 'use strict';
 // Knowledge: text an agent always has in its system prompt, for the agents that have chosen this
-// node (lib/knowledge.js). Written here; sent to the node's input (0.30.0), so a flow keeps it up to date
+// node (lib/knowledge.js). Written here; sent to the node's input, so a flow keeps it up to date
 // over a wire (for instance from a memory service, on a schedule); or read from a flow or global context
 // variable on every run. What was sent is kept in the node's own context, in the store chosen.
 

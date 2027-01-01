@@ -25,7 +25,7 @@ const run = (chat, invoke, more) => runAgent(Object.assign({
     toolset: { definitions: names.map(name => ({ type: 'function', function: { name, parameters: { type: 'object', properties: {} } } })), invoke }
 }, more));
 
-describe('lib/agent-loop: repeated calls (0.28.0)', function () {
+describe('lib/agent-loop: repeated calls', function () {
     it('answers with tools switched off when the same call gave the same result eight times, and says so to the model at five', async function () {
         const chat = stubborn(n => [call(String(n), { a: 1 })]);
         const r = await run(chat, async () => text('nothing'));

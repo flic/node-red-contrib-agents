@@ -36,10 +36,10 @@ describe('lib/tool-access', function () {
         assert.strictEqual(a.confirm('r'), false);
         assert.strictEqual(statusText(a.summarize(tools(['r', 'w', 'x']))), '2 of 3 tools, 1 confirmed');
         assert.deepStrictEqual(defaultConfirm([{ name: 'r', readOnly: true }, { name: 'w', readOnly: false }, { name: 'u' }]), ['w', 'u']);
-        // 0.20.0: a tool that says it only adds is not suggested; one that changes or removes is
+        // A tool that says it only adds is not suggested; one that changes or removes is
         assert.deepStrictEqual(defaultConfirm([{ name: 'add', readOnly: false, destructive: false },
             { name: 'del', readOnly: false, destructive: true }]), ['del']);
-        // a node saved before 0.7.0 confirms nothing
+        // a node without the list confirms nothing
         assert.strictEqual(createAccess({ allow: ['w'], known: ['w'] }).confirm('w'), false);
     });
 });

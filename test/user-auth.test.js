@@ -17,13 +17,13 @@ const { fakeFetch, json } = require('./helpers');
 
 const ISSUER = 'https://id.example';
 const MCP = 'https://inbox.example/mcp';
-const PEGGY = 'sub-peggy';
+const ROBIN = 'sub-robin';
 
 const jwt = claims => 'h.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.s';
 
 // o: { approvedAs: sub once the person approved, pendingPolls, slowDown, refreshError, device: false }
 function world(opts) {
-    const o = Object.assign({ approvedAs: PEGGY, pendingPolls: 1, device: true }, opts);
+    const o = Object.assign({ approvedAs: ROBIN, pendingPolls: 1, device: true }, opts);
     const state = { polls: 0, refreshes: 0, issued: 0, refreshTokens: new Set(), forms: [] };
     const issue = (form) => {
         state.issued++;
@@ -74,7 +74,7 @@ function world(opts) {
                 return new Response('no', { status: 401, headers: { 'www-authenticate': 'Bearer resource_metadata="https://inbox.example/.well-known/oauth-protected-resource/mcp"' } });
             }
             const claims = JSON.parse(Buffer.from(auth.split('.')[1], 'base64url'));
-            if (claims.sub !== PEGGY || claims.aud[0] !== MCP) return new Response('no', { status: 403 });
+            if (claims.sub !== ROBIN || claims.aud[0] !== MCP) return new Response('no', { status: 403 });
             const { method, id } = call.body;
             if (method === 'initialize') return json({ jsonrpc: '2.0', id, result: { protocolVersion: '2025-06-18' } });
             if (method === 'notifications/initialized') return new Response(null, { status: 202 });
@@ -114,7 +114,7 @@ function setup(w, extra) {
     const id = createClientCredentials({ issuer: ISSUER, clientId: 'nr', clientSecret: 'hemligt', fetch: w.fetch, now: c.now });
     const changes = [];
     const login = createUserAuth(Object.assign({ url: MCP, scope: 'mcp:inbox', identity: () => id, store, key: 'node1',
-        person: 'peggy', fetch: w.fetch, now: c.now, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout,
+        person: 'robin', fetch: w.fetch, now: c.now, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout,
         onChange: s => changes.push(s.state) }, extra && extra.auth));
     const client = createMcpClient({ url: MCP, auth: login, fetch: w.fetch });
     return { c, store, id, login, client, changes };
@@ -145,7 +145,7 @@ describe('lib/user-auth', function () {
         assert.strictEqual(login.status().state, 'pending');
         await c.tick();                                // approved
         const s = login.status();
-        assert.deepStrictEqual([s.state, s.sub], ['ok', PEGGY]);
+        assert.deepStrictEqual([s.state, s.sub], ['ok', ROBIN]);
         assert.deepStrictEqual(changes, ['pending', 'ok']);
         assert.strictEqual(store.get('node1').refreshToken, 'rt1');
         assert.strictEqual(c.waiting, 0);
@@ -168,14 +168,14 @@ describe('lib/user-auth', function () {
     });
 
     it('keeps a login made with any account, and says which', async function () {
-        const w = world({ approvedAs: 'sub-peapod' });
+        const w = world({ approvedAs: 'sub-work' });
         const { c, store, login } = setup(w);
         await login.start();
         await c.tick();
         await c.tick();
         const s = login.status();
-        assert.deepStrictEqual([s.state, s.person, s.sub], ['ok', 'peggy', 'sub-peapod']);
-        assert.deepStrictEqual([store.get('node1').user, store.get('node1').sub], ['peggy', 'sub-peapod']);
+        assert.deepStrictEqual([s.state, s.person, s.sub], ['ok', 'robin', 'sub-work']);
+        assert.deepStrictEqual([store.get('node1').user, store.get('node1').sub], ['robin', 'sub-work']);
     });
 
     it('throws the login away when a refresh answers for another account', async function () {
@@ -184,7 +184,7 @@ describe('lib/user-auth', function () {
         await login.start();
         await c.tick();
         await c.tick();
-        store.set('node1', Object.assign(store.get('node1'), { sub: 'sub-fredrik' }));
+        store.set('node1', Object.assign(store.get('node1'), { sub: 'sub-alex' }));
         c.advance(3600000);
         await assert.rejects(login.headers(), e => e.code === 'wrong_account');
         assert.strictEqual(store.get('node1'), null);
@@ -245,7 +245,7 @@ describe('lib/user-auth loginSource and lib/logins', function () {
     it('offers the one asking a link, and asks nobody without a run', async function () {
         const w = world();
         const { login, client } = setup(w);
-        const source = loginSource(remoteSource(client, 'Inbox'), { login, person: 'peggy', label: 'Inbox',
+        const source = loginSource(remoteSource(client, 'Inbox'), { login, person: 'robin', label: 'Inbox',
             key: 'node1', register: logins.register });
 
         // The editor's list: no run, no code asked for.
@@ -260,14 +260,14 @@ describe('lib/user-auth loginSource and lib/logins', function () {
         assert.match(logins.lines(items, 'sv', 'Europe/Stockholm')[0],
             /^Logga in för Inbox: https:\/\/id\.example\/device\?code=ABCD-1234 \(kod ABCD-1234, gäller till \d\d:\d\d\)$/);
         assert.match(logins.lines(items, 'en')[0], /^Log in for Inbox: .* \(code ABCD-1234, valid until \d\d:\d\d\)$/);
-        assert.deepStrictEqual(logins.summary(items).map(i => [i.server, i.person, i.offered]), [['Inbox', 'peggy', true]]);
+        assert.deepStrictEqual(logins.summary(items).map(i => [i.server, i.person, i.offered]), [['Inbox', 'robin', true]]);
         assert.deepStrictEqual(logins.take('c2'), []);
     });
 
     it('keeps one line per server, the link winning', function () {
-        logins.register('c3', { key: 'n', label: 'Inbox', person: 'peggy' });
-        logins.register('c3', { key: 'n', label: 'Inbox', person: 'peggy', url: 'u', code: 'k', expiresAt: 0 });
-        logins.register('c3', { key: 'n', label: 'Inbox', person: 'peggy' });
+        logins.register('c3', { key: 'n', label: 'Inbox', person: 'robin' });
+        logins.register('c3', { key: 'n', label: 'Inbox', person: 'robin', url: 'u', code: 'k', expiresAt: 0 });
+        logins.register('c3', { key: 'n', label: 'Inbox', person: 'robin' });
         assert.deepStrictEqual(logins.take('c3').map(i => i.url), ['u']);
     });
 });
@@ -279,7 +279,7 @@ describe('lib/token-store', function () {
 
     it('keeps the logins encrypted, readable by Node-RED only, and reads them back after a restart', function () {
         const a = createTokenStore({ dir, secret: 'cs' });
-        a.set('node1', { refreshToken: 'rt-secret', sub: PEGGY });
+        a.set('node1', { refreshToken: 'rt-secret', sub: ROBIN });
         const file = path.join(dir, '.ftb-agents-tokens.json');
         assert.ok(!fs.readFileSync(file, 'utf8').includes('rt-secret'));
         assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);

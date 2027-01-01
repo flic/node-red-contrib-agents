@@ -1,8 +1,7 @@
 'use strict';
 const assert = require('assert');
 const { EventEmitter } = require('events');
-const yaml = require('js-yaml');
-const { read, compose, nameOf } = require('../resources/skill-text');
+const { nameOf } = require('../resources/skill-text');
 
 function make(config, configs = [], data = {}) {
     const events = new EventEmitter();
@@ -69,20 +68,7 @@ describe('ftb-agent-skill', function () {
         assert.strictEqual(bad.n._status.fill, 'red');
     });
 
-    it('uses the three fields of a node saved before 0.33.0 as they are', async function () {
-        const old = { name: 'Månadsrapport', description: 'Tid: förra månaden.', instructions: 'Steg 1.' };
-        assert.deepStrictEqual(await make(old).skill(), old);
-        assert.match(make({ name: 'a' }).errors[0], /no description/);
-    });
 
-    it('makes a SKILL.md of the three fields that reads back the same', function () {
-        for (const description of ['Plain words.', 'Tid: "x", #1', 'two\nlines', '- dash', 'true', '1', "it's"]) {
-            const r = read(compose({ name: 'a-1', description, instructions: '# A\n\n---\n\nb ' }, yaml), yaml);
-            assert.strictEqual(r.frontmatter.description, description);
-            assert.strictEqual(r.body, '# A\n\n---\n\nb');
-        }
-        assert.match(compose({ name: 'a', description: 'Plain words.', instructions: 'x' }, yaml), /\ndescription: Plain words\.\n/);
-    });
 
     it('finds the name also when the rest is wrong, and only in the frontmatter', function () {
         assert.strictEqual(nameOf('---\r\nname: logs \r\n---\r\nx'), 'logs');

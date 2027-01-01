@@ -21,7 +21,7 @@
     </div>
     <div class="form-row ftb-knowledge-context">
         <label for="node-input-key">&nbsp;&nbsp;Variable</label>
-        <input type="text" id="node-input-key" placeholder="kunskap.hogtalare" style="width:70%">
+        <input type="text" id="node-input-key" placeholder="knowledge.speakers" style="width:70%">
         <input type="hidden" id="node-input-keyType">
     </div>
     <div class="ftb-knowledge-text">
@@ -69,7 +69,7 @@
         <dt>Keep in</dt><dd>The context store the text that was sent is kept in. Use a persistent one, so
         it is there after a restart.</dd>
         <dt>Variable</dt><dd>A <code>flow</code> variable (of the tab this node is on) or a
-        <code>global</code> one, for instance <code>kunskap.hogtalare</code>, in the context store
+        <code>global</code> one, for instance <code>knowledge.speakers</code>, in the context store
         chosen next to it. A string is used as it is; anything else as JSON. Use a persistent store so
         the knowledge is there after a restart, before the flow that fills it has run.</dd>
         <dt>Max chars</dt><dd>Longer text is cut, with a warning. Default 20000.</dd>
@@ -93,7 +93,7 @@ RED.nodes.registerType('ftb-agent-knowledge', {
         text:     { value: '' },
         key:      { value: '', validate: function (v) { return this.source !== 'context' || !!String(v || '').trim(); } },
         keyType:  { value: 'global' },
-        // 0.32.1: undefined, as saved before, is msg.payload.
+        // Undefined is msg.payload.
         input:    { value: 'payload', validate: function (v) { return this.source !== 'input' || v === undefined || !!String(v).trim(); } },
         store:    { value: '' },
         maxChars: { value: '20000', validate: v => v === '' || /^\d+$/.test(v) }

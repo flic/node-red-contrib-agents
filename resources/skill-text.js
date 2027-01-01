@@ -47,19 +47,6 @@
         try { read(source, yaml); return ''; } catch (e) { return e.message; }
     }
 
-    // A SKILL.md of the three fields a Skill node had before 0.33.0.
-    function compose(o, yaml) {
-        const line = (key, value) => {
-            const v = String(value || '').trim();
-            // Plain when YAML reads it back as it was, otherwise in quotes.
-            let plain = false;
-            try { plain = yaml.load(key + ': ' + v, { schema: yaml.JSON_SCHEMA })[key] === v; } catch { /* quotes */ }
-            return key + ': ' + (plain || !v ? v : JSON.stringify(v));
-        };
-        return '---\n' + line('name', o.name) + '\n' + line('description', o.description) + '\n---\n\n'
-            + String(o.instructions || '').trim() + '\n';
-    }
-
     // The name a text gives, also when something else in it is wrong; '' without one.
     function nameOf(source) {
         const front = /^\uFEFF?\s*---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(String(source || ''));
@@ -67,5 +54,5 @@
         return m ? m[1].replace(/^(["'])(.*)\1$/, '$2') : '';
     }
 
-    return { read, problem, compose, nameOf };
+    return { read, problem, nameOf };
 }));

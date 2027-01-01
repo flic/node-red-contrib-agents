@@ -1,5 +1,5 @@
 'use strict';
-// Trace (0.27.0): sends what the package's nodes tell about each question (lib/trace.js), one message per
+// Trace: sends what the package's nodes tell about each question (lib/trace.js), one message per
 // event, for a flow to keep — a file node with one JSON object per line is enough. It has no input and
 // nothing is kept here. Without a Trace node deployed nothing is told at all.
 //
@@ -7,9 +7,9 @@
 // people wrote: with Texts off only their lengths go out. Tool results are never in the trace, only how
 // long they were, and neither is anything from a node's credentials.
 //
-// With an endpoint (0.34.0) the same events also go out as OpenTelemetry spans, a tree per question
+// With an endpoint the same events also go out as OpenTelemetry spans, a tree per question
 // (lib/spans.js, lib/otel.js). It is a setting and not an output: spans are sent in batches, in protobuf.
-// Texts can be left out there alone (0.36.0), so that a log of one's own holds them and the tool does not.
+// Texts can be left out there alone, so that a log of one's own holds them and the tool does not.
 
 const trace = require('../lib/trace');
 const { parseHeaders } = require('../lib/remote-connection');

@@ -1,0 +1,365 @@
+[
+    {
+        "id": "4c2c0e8110b1efa5",
+        "type": "tab",
+        "label": "Dispatcher and trace",
+        "disabled": false,
+        "info": "One way in, several specialists, and a log of what happened."
+    },
+    {
+        "id": "c42a266b7f8ad50f",
+        "type": "comment",
+        "z": "4c2c0e8110b1efa5",
+        "name": "Dispatcher and trace (open me)",
+        "info": "A **Dispatcher** lets a model choose which agent answers, by the description of each route. It never answers itself. The agents hand their answers back through **Dispatcher Out**, and the answer leaves on the dispatcher's first output.\n\n1. Open the **Dispatcher** node, then its *Model* (the pencil): set the base URL of an OpenAI-compatible endpoint (OpenAI, LiteLLM, Ollama with `/v1`, …), the model's name and the API key.\n2. Deploy.\n3. Press each question and see where it goes. The last one needs both specialists: the dispatcher is an *Orchestrator*, asks them both, and the generalist sums up. Change *Mode* to *Router* to have one agent answer.\n\n**Trace** sends one message per event: the choice, each agent's run, tokens and time. Here they go to the debug sidebar. To keep them, wire a *write file* node that adds each one as a line of JSON. The trace holds what people asked; untick *Texts* to leave that out.",
+        "x": 200,
+        "y": 40,
+        "wires": []
+    },
+    {
+        "id": "4e7df1474a06efe3",
+        "type": "ftb-agent-model",
+        "name": "My model",
+        "baseUrl": "https://api.openai.com/v1",
+        "model": "",
+        "temperature": "",
+        "maxTokens": "",
+        "retries": "3",
+        "sendMetadata": false
+    },
+    {
+        "id": "9d2da8ea79c063b1",
+        "type": "inject",
+        "z": "4c2c0e8110b1efa5",
+        "name": "To the cook",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "What can I make of eggs, spinach and feta?",
+        "payloadType": "str",
+        "x": 150,
+        "y": 100,
+        "wires": [
+            [
+                "ecf540c62385af8a"
+            ]
+        ]
+    },
+    {
+        "id": "6b22ac65490df41a",
+        "type": "inject",
+        "z": "4c2c0e8110b1efa5",
+        "name": "To the gardener",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "When do I sow spinach?",
+        "payloadType": "str",
+        "x": 150,
+        "y": 140,
+        "wires": [
+            [
+                "ecf540c62385af8a"
+            ]
+        ]
+    },
+    {
+        "id": "e514867d35f25ee4",
+        "type": "inject",
+        "z": "4c2c0e8110b1efa5",
+        "name": "To the generalist",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "What is the capital of Australia?",
+        "payloadType": "str",
+        "x": 150,
+        "y": 180,
+        "wires": [
+            [
+                "ecf540c62385af8a"
+            ]
+        ]
+    },
+    {
+        "id": "a2e7b09e6885aa0d",
+        "type": "inject",
+        "z": "4c2c0e8110b1efa5",
+        "name": "To both specialists",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "I want to grow my own spinach and make a pie of it. How do I sow it, and how do I make the pie?",
+        "payloadType": "str",
+        "x": 150,
+        "y": 220,
+        "wires": [
+            [
+                "ecf540c62385af8a"
+            ]
+        ]
+    },
+    {
+        "id": "ecf540c62385af8a",
+        "type": "ftb-agent-dispatcher",
+        "z": "4c2c0e8110b1efa5",
+        "name": "Dispatcher",
+        "model": "4e7df1474a06efe3",
+        "mode": "orchestrator",
+        "routes": [
+            {
+                "name": "Cook",
+                "description": "Recipes, cooking methods and what goes with what."
+            },
+            {
+                "name": "Gardener",
+                "description": "Growing vegetables and herbs: sowing, watering, harvest, pests."
+            }
+        ],
+        "other": "General questions, and anything the specialists do not cover.",
+        "instructions": "",
+        "prefixTime": true,
+        "input": "payload",
+        "inputType": "msg",
+        "timeout": "60",
+        "onError": "output",
+        "rounds": "3",
+        "budget": "240",
+        "sumUp": "",
+        "outputs": 5,
+        "x": 370,
+        "y": 160,
+        "wires": [
+            [
+                "d7e163d3464f4bc1"
+            ],
+            [
+                "05271e71c2f2bb60"
+            ],
+            [
+                "7fcad365fd990df9"
+            ],
+            [
+                "2c1845f568b33d32"
+            ],
+            [
+                "941b8afc8b79dacc"
+            ]
+        ]
+    },
+    {
+        "id": "d7e163d3464f4bc1",
+        "type": "debug",
+        "z": "4c2c0e8110b1efa5",
+        "name": "Answer",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 590,
+        "y": 80,
+        "wires": []
+    },
+    {
+        "id": "05271e71c2f2bb60",
+        "type": "debug",
+        "z": "4c2c0e8110b1efa5",
+        "name": "Status lines",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 600,
+        "y": 120,
+        "wires": []
+    },
+    {
+        "id": "7fcad365fd990df9",
+        "type": "ftb-agent",
+        "z": "4c2c0e8110b1efa5",
+        "name": "Generalist",
+        "model": "4e7df1474a06efe3",
+        "identity": "",
+        "instructions": "You answer general questions, and sum up what the specialists say into one answer. Be brief.",
+        "tools": [],
+        "input": "payload",
+        "inputType": "msg",
+        "maxSteps": "10",
+        "timeout": "120",
+        "capChars": "40000",
+        "readResults": true,
+        "prefixTime": true,
+        "toolSearch": "auto",
+        "toolSearchChars": "12000",
+        "toolSearchNames": false,
+        "approveWith": "",
+        "approvalMinutes": "15",
+        "approvalWait": "60",
+        "confirmText": "",
+        "onError": "output",
+        "x": 600,
+        "y": 180,
+        "wires": [
+            [
+                "e538a8d50a1ea5ba"
+            ],
+            [
+                "e538a8d50a1ea5ba"
+            ],
+            []
+        ]
+    },
+    {
+        "id": "2c1845f568b33d32",
+        "type": "ftb-agent",
+        "z": "4c2c0e8110b1efa5",
+        "name": "Cook",
+        "model": "4e7df1474a06efe3",
+        "identity": "",
+        "instructions": "You are a cook. Answer with simple, everyday cooking. Be brief.",
+        "tools": [],
+        "input": "payload",
+        "inputType": "msg",
+        "maxSteps": "10",
+        "timeout": "120",
+        "capChars": "40000",
+        "readResults": true,
+        "prefixTime": true,
+        "toolSearch": "auto",
+        "toolSearchChars": "12000",
+        "toolSearchNames": false,
+        "approveWith": "",
+        "approvalMinutes": "15",
+        "approvalWait": "60",
+        "confirmText": "",
+        "onError": "output",
+        "x": 590,
+        "y": 240,
+        "wires": [
+            [
+                "e538a8d50a1ea5ba"
+            ],
+            [
+                "e538a8d50a1ea5ba"
+            ],
+            []
+        ]
+    },
+    {
+        "id": "941b8afc8b79dacc",
+        "type": "ftb-agent",
+        "z": "4c2c0e8110b1efa5",
+        "name": "Gardener",
+        "model": "4e7df1474a06efe3",
+        "identity": "",
+        "instructions": "You are a gardener. Give practical advice for a small garden. Be brief.",
+        "tools": [],
+        "input": "payload",
+        "inputType": "msg",
+        "maxSteps": "10",
+        "timeout": "120",
+        "capChars": "40000",
+        "readResults": true,
+        "prefixTime": true,
+        "toolSearch": "auto",
+        "toolSearchChars": "12000",
+        "toolSearchNames": false,
+        "approveWith": "",
+        "approvalMinutes": "15",
+        "approvalWait": "60",
+        "confirmText": "",
+        "onError": "output",
+        "x": 600,
+        "y": 300,
+        "wires": [
+            [
+                "e538a8d50a1ea5ba"
+            ],
+            [
+                "e538a8d50a1ea5ba"
+            ],
+            []
+        ]
+    },
+    {
+        "id": "e538a8d50a1ea5ba",
+        "type": "ftb-agent-dispatcher-out",
+        "z": "4c2c0e8110b1efa5",
+        "name": "",
+        "x": 820,
+        "y": 240,
+        "wires": []
+    },
+    {
+        "id": "4b459b3cb5f6aa11",
+        "type": "ftb-agent-trace",
+        "z": "4c2c0e8110b1efa5",
+        "name": "",
+        "texts": true,
+        "maxChars": "4000",
+        "otel": false,
+        "otelUrl": "",
+        "otelProject": "",
+        "otelTexts": true,
+        "x": 130,
+        "y": 320,
+        "wires": [
+            [
+                "aff2614a262c8504"
+            ]
+        ]
+    },
+    {
+        "id": "aff2614a262c8504",
+        "type": "debug",
+        "z": "4c2c0e8110b1efa5",
+        "name": "Trace",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "true",
+        "targetType": "full",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 290,
+        "y": 320,
+        "wires": []
+    }
+]

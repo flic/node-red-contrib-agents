@@ -35,7 +35,7 @@
     </div>
     <div class="form-row">
         <label for="node-config-input-resetWith">&nbsp;&nbsp;Reset with</label>
-        <input type="text" id="node-config-input-resetWith" style="width:70%" placeholder="^/nystart$ (empty: nothing resets)">
+        <input type="text" id="node-config-input-resetWith" style="width:70%" placeholder="^/new$ (empty: nothing resets)">
     </div>
     <div class="form-row">
         <label for="node-config-input-resetText">&nbsp;&nbsp;Reset answer</label>
@@ -113,7 +113,7 @@
 
     <h3>Language</h3>
     <p>What agents and dispatchers write to the person themselves — status lines ("Using …", "Asking …",
-    "Summing up"), a login line, who did not answer in time. English by default (Swedish before 0.25.0); it
+    "Summing up"), a login line, who did not answer in time. English by default; it
     goes with the turn as <code>msg.conversation.language</code>.</p>
     <p>What the nodes tell the model is always English: the notes, the reply protocol (unless its text is
     replaced above), routing, rounds, summing up and <code>report_back</code>. The model answers in the
@@ -162,7 +162,7 @@
         label: function () { return this.name || 'Conversation'; },
         oneditprepare: function () {
             const node = this;
-            // A config node saved before 0.11.0 has no caller: it was always msg.jwtClaims.sub.
+            // Without a caller it is msg.jwtClaims.sub.
             if (!node.callerType) $('#node-config-input-callerType').val('msg');
             if (node.caller === undefined) $('#node-config-input-caller').val('jwtClaims.sub');
             $('#node-config-input-caller').typedInput({ default: 'msg', types: ['msg', 'str'],

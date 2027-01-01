@@ -1,9 +1,9 @@
 'use strict';
 // Skill: instructions for one kind of task, for the agents that have chosen this node (lib/skills.js),
-// written as a whole SKILL.md (0.33.0), as on the Skills tab of the MCP Server node. The model sees the
+// written as a whole SKILL.md, as on the Skills tab of the MCP Server node. The model sees the
 // name and description of its frontmatter, and loads the rest when a task matches. The text is written
-// in the dialog; sent to the node's input (0.39.0) and kept in its own context, in the store chosen; or
-// read from a flow or global context variable on every run (0.39.0). The same sources as Knowledge.
+// in the dialog; sent to the node's input and kept in its own context, in the store chosen; or
+// read from a flow or global context variable on every run. The same sources as Knowledge.
 // The status shows for a moment which agent loaded it, and otherwise says when no agent has chosen it.
 
 const fs = require('fs');
@@ -21,15 +21,6 @@ const KEY = 'skill';
 function parse(text) {
     const { frontmatter, body } = read(text, yaml);
     return { name: frontmatter.name, description: frontmatter.description, instructions: body };
-}
-
-// The skill written in the dialog.
-function written(config) {
-    if (config.skill !== undefined) return parse(config.skill);
-    // Saved before 0.33.0: three fields, used as they are.
-    const name = String(config.name || '').trim(), description = String(config.description || '').trim();
-    if (!name || !description) throw new Error(!name ? 'it has no name' : 'it has no description');
-    return { name, description, instructions: String(config.instructions || '') };
 }
 
 module.exports = function (RED) {
@@ -87,7 +78,7 @@ module.exports = function (RED) {
         // nothing usable, or of null when the text in the dialog cannot be used (an error at the start).
         if (source === 'text') {
             let skill = null;
-            try { skill = written(config); show({}); }
+            try { skill = parse(config.skill); show({}); }
             catch (e) {
                 show({ fill: 'red', shape: 'ring', text: 'not used: invalid SKILL.md' });
                 node.error('The skill is not used: ' + e.message);

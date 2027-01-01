@@ -1,0 +1,226 @@
+[
+    {
+        "id": "eea75b854a986afc",
+        "type": "tab",
+        "label": "Skill and knowledge",
+        "disabled": false,
+        "info": "What an agent always knows, and what it looks up when a task needs it."
+    },
+    {
+        "id": "8158392e19bebdd8",
+        "type": "comment",
+        "z": "eea75b854a986afc",
+        "name": "Skill and knowledge (open me)",
+        "info": "Two kinds of text an agent can use:\n\n- **Knowledge** is in every prompt. Use it for what the agent should always know.\n- A **Skill** is a whole `SKILL.md`. The model only sees its name and description until a task matches, and then loads the rest.\n\nThey are chosen in the agent, on the tab *Skills & knowledge*: there is no wire.\n\n1. Open the **Office assistant** node, then its *Model* (the pencil): set the base URL of an OpenAI-compatible endpoint (OpenAI, LiteLLM, Ollama with `/v1`, …), the model's name and the API key.\n2. Deploy.\n3. Press *Send the staff list*, and then *Who works here?*: the answer comes from the knowledge. A flow can send new text at any time, without a deploy. Until the first time, *Staff* is empty and the agent warns about it.\n4. Press *Write up a meeting*: the agent loads the skill, which the skill node's status shows.",
+        "x": 190,
+        "y": 40,
+        "wires": []
+    },
+    {
+        "id": "49c79e97d40d3e4f",
+        "type": "ftb-agent-model",
+        "name": "My model",
+        "baseUrl": "https://api.openai.com/v1",
+        "model": "",
+        "temperature": "",
+        "maxTokens": "",
+        "retries": "3",
+        "sendMetadata": false
+    },
+    {
+        "id": "a3b2960da28ac9f8",
+        "type": "inject",
+        "z": "eea75b854a986afc",
+        "name": "Who works here?",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "Who works here, and what do they do?",
+        "payloadType": "str",
+        "x": 150,
+        "y": 100,
+        "wires": [
+            [
+                "596e554b107fb3d7"
+            ]
+        ]
+    },
+    {
+        "id": "b2b81257dee30443",
+        "type": "inject",
+        "z": "eea75b854a986afc",
+        "name": "Write up a meeting",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "Write up this meeting: We chose the blue logo. Kim orders the signs before Friday. Somebody has to call the printer. We did not settle the budget.",
+        "payloadType": "str",
+        "x": 160,
+        "y": 140,
+        "wires": [
+            [
+                "596e554b107fb3d7"
+            ]
+        ]
+    },
+    {
+        "id": "596e554b107fb3d7",
+        "type": "ftb-agent",
+        "z": "eea75b854a986afc",
+        "name": "Office assistant",
+        "model": "49c79e97d40d3e4f",
+        "identity": "",
+        "instructions": "You help the staff of a small office. Answer briefly.",
+        "tools": [
+            "78f60ae49db0a0aa",
+            "27013c371eba0357",
+            "23c0ddb3f52c6a83"
+        ],
+        "input": "payload",
+        "inputType": "msg",
+        "maxSteps": "10",
+        "timeout": "120",
+        "capChars": "40000",
+        "readResults": true,
+        "prefixTime": true,
+        "toolSearch": "auto",
+        "toolSearchChars": "12000",
+        "toolSearchNames": false,
+        "approveWith": "",
+        "approvalMinutes": "15",
+        "approvalWait": "60",
+        "confirmText": "",
+        "onError": "output",
+        "x": 400,
+        "y": 120,
+        "wires": [
+            [
+                "df2fbacd13632a7e"
+            ],
+            [
+                "70b123b10a1690eb"
+            ],
+            []
+        ]
+    },
+    {
+        "id": "df2fbacd13632a7e",
+        "type": "debug",
+        "z": "eea75b854a986afc",
+        "name": "Answer",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 610,
+        "y": 100,
+        "wires": []
+    },
+    {
+        "id": "70b123b10a1690eb",
+        "type": "debug",
+        "z": "eea75b854a986afc",
+        "name": "Status lines",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 620,
+        "y": 140,
+        "wires": []
+    },
+    {
+        "id": "23c0ddb3f52c6a83",
+        "type": "ftb-agent-skill",
+        "z": "eea75b854a986afc",
+        "name": "meeting-notes",
+        "source": "text",
+        "skill": "---\nname: meeting-notes\ndescription: How to write up a meeting. Use when asked to summarise a meeting or write minutes.\n---\n\nWrite the notes in this order, and leave out a part that has nothing in it:\n\n1. **Decisions**: one line each.\n2. **To do**: who does what, and by when. Write \"no owner\" when nobody was named.\n3. **Open questions**.\n\nNever add anything that was not said.\n",
+        "input": "payload",
+        "store": "",
+        "key": "",
+        "keyType": "global",
+        "x": 410,
+        "y": 220,
+        "wires": []
+    },
+    {
+        "id": "78f60ae49db0a0aa",
+        "type": "ftb-agent-knowledge",
+        "z": "eea75b854a986afc",
+        "name": "The office",
+        "source": "text",
+        "text": "The office is open Monday to Friday, 9 to 17. The meeting room is booked at the front desk.",
+        "key": "",
+        "keyType": "global",
+        "input": "payload",
+        "store": "",
+        "maxChars": "20000",
+        "x": 400,
+        "y": 280,
+        "wires": []
+    },
+    {
+        "id": "32c1cf49a2feee26",
+        "type": "inject",
+        "z": "eea75b854a986afc",
+        "name": "Send the staff list",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "Kim: office manager. Alex: designer. Sam: accounts.",
+        "payloadType": "str",
+        "x": 150,
+        "y": 340,
+        "wires": [
+            [
+                "27013c371eba0357"
+            ]
+        ]
+    },
+    {
+        "id": "27013c371eba0357",
+        "type": "ftb-agent-knowledge",
+        "z": "eea75b854a986afc",
+        "name": "Staff",
+        "source": "input",
+        "text": "",
+        "key": "",
+        "keyType": "global",
+        "input": "payload",
+        "store": "",
+        "maxChars": "20000",
+        "x": 390,
+        "y": 340,
+        "wires": []
+    }
+]

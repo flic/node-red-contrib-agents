@@ -91,8 +91,6 @@ description: A container is unhealthy, restarting or will not start.
     <p>Other fields in the frontmatter are left as they are and not used, and files the skill refers to are not
     there: a skill with files of its own is served by an MCP server. A text written here that cannot be used marks the
     node as not valid; deployed anyway, it is an error in the log and the agents go without the skill.</p>
-    <p>A node saved before 0.33.0, with name, <em>Use when</em> and instructions in fields of their own, works as
-    before. Its dialog shows it as a <code>SKILL.md</code>, and Done saves it as one.</p>
 </script>
 
 <script src="ftb-agents/js-yaml.js"></script>
@@ -111,12 +109,10 @@ description: A container is unhealthy, restarting or will not start.
             // For the label and the agents' lists: the name in the text written here, or the node's own name
             // when the text comes from a message or a variable.
             name:         { value: '', validate: function (v, opt) { return !RED.ftbAgents || RED.ftbAgents.uniqueName(this, v); } },
-            // Undefined, as saved before 0.39.0, is the text written here.
+            // Undefined is the text written here.
             source:       { value: 'text' },
-            // Undefined in a node saved before 0.33.0, which has the two fields below.
             skill:        { value: '', validate: function (v, opt) {
                 if (this.source === 'input' || this.source === 'context') return true;
-                if (v === undefined) return !!(this.name && this.description);
                 if (!ready()) return true;
                 const problem = window.ftbAgentSkillText.problem(v, window.jsyaml);
                 return problem ? 'SKILL.md: ' + problem : true;
@@ -124,10 +120,7 @@ description: A container is unhealthy, restarting or will not start.
             input:        { value: 'payload', validate: function (v) { return this.source !== 'input' || v === undefined || !!String(v).trim(); } },
             store:        { value: '' },
             key:          { value: '', validate: function (v) { return this.source !== 'context' || !!String(v || '').trim(); } },
-            keyType:      { value: 'global' },
-            // Listed so that the editor keeps them until the node is saved as a SKILL.md.
-            description:  { value: undefined },
-            instructions: { value: undefined }
+            keyType:      { value: 'global' }
         },
         inputs: 1,
         outputs: 0,
@@ -138,8 +131,7 @@ description: A container is unhealthy, restarting or will not start.
         oneditprepare: function () {
             const node = this;
             const skill = $('#node-input-skill');
-            if (node.skill === undefined && ready()) skill.val(window.ftbAgentSkillText.compose(node, window.jsyaml));
-            else if (!skill.val().trim()) skill.val(EXAMPLE);
+            if (!skill.val().trim()) skill.val(EXAMPLE);
             const source = $('#node-input-source');
             if (!node.source) source.val('text');
             if (node.input === undefined) $('#node-input-input').val('payload');
@@ -173,8 +165,6 @@ description: A container is unhealthy, restarting or will not start.
             const skill = $('#node-input-skill');
             if ($('#node-input-source').val() === 'text') $('#node-input-name').val(window.ftbAgentSkillText.nameOf(skill.val()));
             else if (skill.val() === EXAMPLE) skill.val('');
-            this.description = undefined;
-            this.instructions = undefined;
         }
     });
 })();

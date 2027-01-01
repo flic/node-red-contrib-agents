@@ -1,5 +1,5 @@
 'use strict';
-// Dispatcher Out (0.21.0): hands a specialist's answer, or its status line, back to the dispatcher
+// Dispatcher Out: hands a specialist's answer, or its status line, back to the dispatcher
 // that owns the question. The dispatcher is found by msg._dispatchId alone (lib/dispatch-calls), so
 // one Dispatcher Out serves every dispatcher and the node has nothing to configure. A message without
 // _dispatchId, or for a question already answered, is passed over quietly and counted, so the node can

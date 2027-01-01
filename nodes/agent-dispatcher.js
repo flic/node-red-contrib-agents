@@ -10,7 +10,7 @@
 // such messages over. Outputs as an agent's: 1 the answer (the message as it came in), 2 progress (status
 // lines), then the generalist and the routes.
 //
-// Two modes (0.23.0):
+// Two modes:
 //   router        the model hands the question to one route; its answer leaves as it is.
 //   orchestrator  the model asks one route or several. One answer that was not handed back leaves as it is,
 //                 without another model call; several are summed up by an agent (the generalist, by default); a
@@ -379,9 +379,8 @@ module.exports = function (RED) {
     RED.nodes.registerType('ftb-agent-dispatcher', Dispatcher);
 };
 
-// router or orchestrator. A node saved before 0.23.0 is an orchestrator if it owned the question.
+// router or orchestrator; a router unless the node says otherwise.
 function dispatcherMode(config) {
-    if (config.mode === 'router' || config.mode === 'orchestrator') return config.mode;
-    return config.owns === true ? 'orchestrator' : 'router';
+    return config.mode === 'orchestrator' ? 'orchestrator' : 'router';
 }
 module.exports.dispatcherMode = dispatcherMode;

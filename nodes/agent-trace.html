@@ -116,7 +116,7 @@
                 $('#node-input-otelUrl').trigger('change');
             });
             $('#ftb-trace-otel').toggle(!!this.otel);
-            // A node from before 0.36.0 has no such setting, and sends them.
+            // A node without the setting sends them.
             if (this.otelTexts === undefined) $('#node-input-otelTexts').prop('checked', true);
             // Texts that are not told at all cannot be sent.
             const follow = () => $('#node-input-otelTexts').prop('disabled', !$('#node-input-texts').is(':checked'));

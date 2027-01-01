@@ -30,6 +30,7 @@
     "lib/",
     "resources/",
     "examples/",
+    "docs/",
     "README.md",
     "LICENSE"
   ],

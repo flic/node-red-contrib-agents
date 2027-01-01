@@ -27,10 +27,10 @@ describe('lib/resources', function () {
     });
 
     it('finds the agents that have chosen a node, not disabled ones or other types', function () {
-        const RED = redWith({}, [{ id: 'hemmet', type: 'ftb-agent', tools: ['t'] }, { id: 'media', type: 'ftb-agent', tools: ['x', 't'] },
+        const RED = redWith({}, [{ id: 'house', type: 'ftb-agent', tools: ['t'] }, { id: 'media', type: 'ftb-agent', tools: ['x', 't'] },
             { id: 'off', type: 'ftb-agent', d: true, tools: ['t'] }, { id: 'none', type: 'ftb-agent' }, { id: 'c', type: 'catch', tools: ['t'] }]);
-        assert.deepStrictEqual(agentsUsing(RED, { id: 't' }).map(a => a.id), ['hemmet', 'media']);
-        assert.deepStrictEqual(agentsUsing(RED, { id: 'inst-t', _alias: 't' }).map(a => a.id), ['hemmet', 'media']);
+        assert.deepStrictEqual(agentsUsing(RED, { id: 't' }).map(a => a.id), ['house', 'media']);
+        assert.deepStrictEqual(agentsUsing(RED, { id: 'inst-t', _alias: 't' }).map(a => a.id), ['house', 'media']);
     });
 });
 
@@ -40,12 +40,12 @@ describe('lib/node-use', function () {
         const use = createUse({ status: s => seen.push(s.text) }, 10);
         use.show({ text: '4 tools' });
         use.show({ text: '4 tools' });
-        const one = use.begin('Hemmet: lamp');
+        const one = use.begin('House: lamp');
         const two = use.begin('Media: play');
         one(); one();
         use.show({ text: '5 tools' });
         await wait(30);
-        assert.deepStrictEqual(seen, ['4 tools', 'Hemmet: lamp', 'Media: play']);
+        assert.deepStrictEqual(seen, ['4 tools', 'House: lamp', 'Media: play']);
         two();
         await wait(30);
         assert.strictEqual(seen.at(-1), '5 tools');
@@ -65,11 +65,11 @@ describe('lib/client-events', function () {
         e.server('', 'error', { client: 'c', reason: 'down' });
         make().server('', 'error', { client: 'c', reason: 'down' });
         e.server('', 'ok', { client: 'c' });
-        e.server('other', 'login', { client: 'c', person: 'peggy' });
+        e.server('other', 'login', { client: 'c', person: 'robin' });
         assert.deepStrictEqual(sent, [
             { topic: 'server', payload: { client: 'c', reason: 'down', state: 'error', previous: 'ok' } },
             { topic: 'server', payload: { client: 'c', state: 'ok', previous: 'error' } },
-            { topic: 'server', payload: { client: 'c', person: 'peggy', state: 'login' } }]);
+            { topic: 'server', payload: { client: 'c', person: 'robin', state: 'login' } }]);
     });
 
     it('tells of tools to review once, and again when there are more', function () {

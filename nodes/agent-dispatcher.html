@@ -131,7 +131,7 @@
     <p>The same in both modes, so changing the mode moves no wire.</p>
 
     <h3>The generalist</h3>
-    <p>The first route, fixed (called <em>other</em> before 0.24.0): it cannot be renamed, moved or removed,
+    <p>The first route, fixed: it cannot be renamed, moved or removed,
     only described. The model chooses it
     when no specialist is needed, and an orchestrator can give it a task beside the specialists' for a part
     none of them covers — news for a general agent with web search, say. The model must choose a route
@@ -147,7 +147,7 @@
 
     <h3>Routes</h3>
     <p>A name and a description per route. The description is what the model chooses by — a route
-    without one is not offered, and the status says so: in the LibreChat lab a target known only by its
+    without one is not offered, and the status says so: in our tests a target known only by its
     name was routed wrongly. The arrow opens a route's description; a warning sign marks a route without
     one. Drag to reorder; the wires follow.</p>
 
@@ -170,8 +170,8 @@
 
 <script type="text/javascript">
 (function () {
-    // router or orchestrator; a node saved before 0.23.0 is an orchestrator if it owned the question.
-    const modeOf = n => (n.mode === 'router' || n.mode === 'orchestrator' ? n.mode : n.owns === true ? 'orchestrator' : 'router');
+    // router or orchestrator; a router unless the node says otherwise.
+    const modeOf = n => (n.mode === 'orchestrator' ? 'orchestrator' : 'router');
     // The rows above and below leave the list next to nothing in most windows, so this is the height it
     // usually gets: an open route with its eight lines of description, and a few closed ones.
     const ROUTES_HEIGHT = 360;
@@ -193,7 +193,6 @@
             rounds:      { value: '3', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             budget:      { value: '240', validate: v => v === undefined || v === '' || /^\d+$/.test(v) },
             sumUp:       { value: '' },
-            owns:        { value: false },     // before 0.23.0: read only, to tell an old node's mode
             outputs:     { value: 3 }
         },
         inputs: 1,
@@ -215,20 +214,17 @@
             const node = this;
             // Outputs 0 and 1 are the answer and progress, 2 is the generalist, and route i is output i + 3.
             // The map tells the editor where each old output went, as the switch node does; a key that is not
-            // a number is a new output. A node saved before 0.21.0's owning had the generalist on output 0 and no
-            // answer or progress: they are added, and the rest moves up two.
-            const oldBase = node.mode === 'router' || node.mode === 'orchestrator' || node.owns === true ? 2 : 0;
+            // a number is a new output.
             if (node.mode !== modeOf(node)) $('#node-input-mode').val(modeOf(node));
             const outputMap = $('#node-input-outputs').val('{}');
             const remap = () => {
-                const map = { [oldBase]: 2 };
+                const map = { 0: 0, 1: 1, 2: 2 };
                 $('#node-input-route-container').editableList('items').each(function (i) {
                     const data = $(this).data('data');
-                    map[data.hasOwnProperty('i') ? oldBase + data.i + 1 : data._i] = i + 3;
+                    map[data.hasOwnProperty('i') ? data.i + 3 : data._i] = i + 3;
                     $(this).find('.ftb-route-index').text(i + 4);
                 });
-                for (const k of Object.keys(removed)) map[oldBase + Number(k)] = -1;
-                if (oldBase) { map[0] = 0; map[1] = 1; } else { map._answer = 0; map._progress = 1; }
+                for (const k of Object.keys(removed)) map[2 + Number(k)] = -1;
                 outputMap.val(JSON.stringify(map));
                 fillSumUp();
             };

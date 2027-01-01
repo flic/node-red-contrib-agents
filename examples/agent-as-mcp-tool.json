@@ -6,6 +6,16 @@
         "info": "An agent behind LiteLLM's MCP gateway, exposed as one MCP tool.\n\nFill in: the MCP Server's Server URL and Identity provider, the model's base URL, model and key, and the MCP client's headers (AGENT_KEY as an environment variable). Give the LiteLLM key the MCP servers the agent may use and mcp_tool_search_enabled."
     },
     {
+        "id": "ex_comment",
+        "type": "comment",
+        "z": "ex_tab",
+        "name": "An agent as an MCP tool (open me)",
+        "info": "An agent behind LiteLLM's MCP gateway, exposed as one MCP tool.\n\nFill in: the MCP Server's Server URL and Identity provider, the model's base URL, model and key, and the MCP client's headers (AGENT_KEY as an environment variable). Give the LiteLLM key the MCP servers the agent may use and mcp_tool_search_enabled.\n\nNeeds `@frtnbach/node-red-contrib-mcp-server` from the palette.",
+        "x": 180,
+        "y": 40,
+        "wires": []
+    },
+    {
         "id": "ex_srv",
         "type": "ftb-mcp-server",
         "name": "agents",
@@ -46,8 +56,7 @@
         "identity": "",
         "scope": "",
         "timeout": "60",
-        "cacheSeconds": "300",
-        "movedFrom": ""
+        "cacheSeconds": "300"
     },
     {
         "id": "ex_gw",

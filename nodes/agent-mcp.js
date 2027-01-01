@@ -1,9 +1,9 @@
 'use strict';
 // MCP Client: the tools of one MCP server, offered to the agents that have chosen this node
 // (lib/resources.js). Its output tells what happens: the server's state, new tools and the calls
-// (0.30.0, lib/client-events.js). The status shows for a moment which agent calls what.
+// (lib/client-events.js). The status shows for a moment which agent calls what.
 //
-// The server is an MCP server config node (0.18.0; required since 0.19.0), which holds the
+// The server is an MCP server config node (required), which holds the
 // connection and the code that keeps it alive:
 //   local  — an MCP server in this Node-RED (node-red-contrib-mcp-server's MCP Server or MCP Admin,
 //            a hal2 event handler), called in-process without a token;
@@ -82,7 +82,6 @@ module.exports = function (RED) {
     function AgentMcpServer(config) {
         RED.nodes.createNode(this, config);
         const node = this;
-        // A config node saved by 0.18.0 has no connection: it was always remote.
         const local = config.connection === 'local';
         const label = config.name || (local
             ? (() => { const c = config.provider && configOf(config.provider); return c ? providerLabel(c) : 'local MCP'; })()
@@ -95,20 +94,6 @@ module.exports = function (RED) {
         // MCP Clients using this server hear about people's logins, to show it in their status.
         node.onLogin = (h) => { loginListeners.add(h); return () => loginListeners.delete(h); };
 
-        // 0.19.0's move: the MCP Client this server was taken out of (movedFrom) still holds the
-        // headers credential. It is taken over once, so nothing has to be typed again, and added to
-        // this node's credentials, which Node-RED writes at the next deploy.
-        const from = !local && String(config.movedFrom || '').trim();
-        if (from && config.auth === 'headers' && !(node.credentials && node.credentials.headers)) {
-            const old = typeof RED.nodes.getCredentials === 'function' ? RED.nodes.getCredentials(from) : null;
-            if (old && old.headers) {
-                node.credentials = Object.assign({}, node.credentials, { headers: old.headers });
-                if (typeof RED.nodes.addCredentials === 'function') {
-                    Promise.resolve(RED.nodes.addCredentials(node.id, node.credentials)).catch(e => node.warn('Could not keep the headers: ' + e.message));
-                }
-                node.log('Took over the headers of ' + from);
-            }
-        }
         // Unmarked tools as the node says: the open world (MCP's default) or systems of our own.
         const world = s => (config.unsaidWorld === 'closed' ? withClosedWorld(s) : s);
 
@@ -194,10 +179,7 @@ module.exports = function (RED) {
         const access = createAccess(config.access);
         const use = createUse(node);
         const events = createEvents(m => node.send(m), node.id);
-        // Before 0.19.0 an MCP Client could hold a connection of its own; such a node now says so.
-        const error = config.server ? null
-            : new Error(config.connection === 'local' || config.connection === 'remote' || config.url || config.provider
-                ? 'Choose an MCP server node: the connection moved there in 0.19.0' : 'No MCP server node chosen');
+        const error = config.server ? null : new Error('No MCP server node chosen');
         if (error) {
             node.error('MCP Client "' + (config.name || node.id) + '": ' + error.message);
             use.show({ fill: 'red', shape: 'ring', text: 'no MCP server node' });
@@ -264,7 +246,7 @@ module.exports = function (RED) {
             };
         }
 
-        // The skills the server offers (0.29.0), for a node that does not say no. Only the list: a
+        // The skills the server offers, for a node that does not say no. Only the list: a
         // skill is fetched when the model loads it. A server that cannot be reached, waits for a login
         // or has no skills adds nothing, and the run waits at most SKILLS_WAIT_MS.
         if (config.serverSkills !== false) {
@@ -406,13 +388,9 @@ module.exports = function (RED) {
         });
     }
 
-    RED.nodes.registerType('ftb-agent-mcp', AgentMcp, {
-        // No longer used by the node (0.19.0): kept so Node-RED keeps an old node's headers until the
-        // MCP server it moved to has taken them over (movedFrom).
-        credentials: { headers: { type: 'text' } }
-    });
+    RED.nodes.registerType('ftb-agent-mcp', AgentMcp);
     RED.nodes.registerType('ftb-agent-mcp-server', AgentMcpServer, {
-        // Text since 0.15.0, so the editor's list can show the rows (see agent-mcp.html).
+        // Text, so the editor's list can show the rows (see agent-mcp.html).
         credentials: { headers: { type: 'text' } }
     });
 

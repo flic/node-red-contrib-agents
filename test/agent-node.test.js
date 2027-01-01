@@ -19,8 +19,9 @@ const AGENT_MCP = path.join(__dirname, '..', 'nodes', 'agent-mcp.js');
 const AGENT_SKILL = path.join(__dirname, '..', 'nodes', 'agent-skill.js');
 const AGENT_KNOWLEDGE = path.join(__dirname, '..', 'nodes', 'agent-knowledge.js');
 
-function getPath(obj, p) {
-    return p.split('.').reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), obj);
+// A whole SKILL.md; the description in quotes, so that it can hold anything.
+function skillText(name, description, instructions) {
+    return '---\nname: ' + name + '\ndescription: ' + JSON.stringify(description) + '\n---\n\n' + instructions + '\n';
 }
 
 // nodes: live instances by id. configs: the deployed configuration eachNode walks, which is where
@@ -147,7 +148,7 @@ function createAgent(RED, config) {
 }
 
 // An MCP Client node (nodes/agent-mcp.js), registered as a live instance under its id.
-// The connection is the MCP server config node's (0.19.0): a config with one of its own (connection,
+// The connection is the MCP server config node's: a config with one of its own (connection,
 // provider, url, auth …) gets a server node of its own, 'mcps-' + id, made first and registered.
 const SERVER_KEYS = ['connection', 'provider', 'url', 'auth', 'identity', 'identitySource', 'scope', 'user',
     'timeout', 'cacheSeconds', 'credentials'];
@@ -269,10 +270,10 @@ describe('ftb-agent node', function () {
         const m = model(req => ({ role: 'assistant', content: 'answer ' + req.messages.length }));
         const RED = red({ model1: m });
         const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
-        const c = conversation(RED, { caller: 'fredrik', callerType: 'str' });
+        const c = conversation(RED, { caller: 'alex', callerType: 'str' });
         const out = await c.done((await run(node, await c.say({ payload: 'hi', sessionId: 's', jwtClaims: { sub: 'other' } }))).msg);
-        assert.strictEqual(out.conversation.caller, 'fredrik');
-        assert.ok(RED.kept('ftb-agents:conversation:fredrik:s'));
+        assert.strictEqual(out.conversation.caller, 'alex');
+        assert.ok(RED.kept('ftb-agents:conversation:alex:s'));
         assert.strictEqual(RED.kept('ftb-agents:conversation:other:s'), undefined);
         c.stop();
     });
@@ -353,13 +354,13 @@ describe('ftb-agent node', function () {
         createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', access: { mode: 'all' } });
         const node = createAgent(RED, { instructions: 'You help {{user}}.', prefixTime: false });
         // iMessage: no token, the conversation's caller is the person.
-        await run(node, { payload: 'q', conversation: { id: 's1', thread: 's1', caller: 'peggy', history: [] } });
+        await run(node, { payload: 'q', conversation: { id: 's1', thread: 's1', caller: 'robin', history: [] } });
         // MCP: a token with preferred_username and no conversation caller.
-        await run(node, { payload: 'q', jwtClaims: { sub: 'u-123', preferred_username: 'fredrik' } });
-        assert.deepStrictEqual(calls.map(c => c.meta), [{ caller: 'peggy' }, { caller: 'fredrik' }]);
-        assert.deepStrictEqual(calls.map(c => c.claims), [null, { sub: 'u-123', preferred_username: 'fredrik' }]);
-        assert.deepStrictEqual(m.seen.map(x => x.user), ['peggy', 'peggy', 'fredrik', 'fredrik']);
-        assert.strictEqual(m.seen[0].messages[0].content, 'You help peggy.');
+        await run(node, { payload: 'q', jwtClaims: { sub: 'u-123', preferred_username: 'alex' } });
+        assert.deepStrictEqual(calls.map(c => c.meta), [{ caller: 'robin' }, { caller: 'alex' }]);
+        assert.deepStrictEqual(calls.map(c => c.claims), [null, { sub: 'u-123', preferred_username: 'alex' }]);
+        assert.deepStrictEqual(m.seen.map(x => x.user), ['robin', 'robin', 'alex', 'alex']);
+        assert.strictEqual(m.seen[0].messages[0].content, 'You help robin.');
     });
 
     it('sends the model\'s own line as progress, once, with the turn\'s channel fields and without the turn', async function () {
@@ -369,8 +370,8 @@ describe('ftb-agent node', function () {
         };
         const call = id => ({ id, type: 'function', function: { name: 'atv_status', arguments: '{}' } });
         const m = model([
-            { role: 'assistant', content: 'Kollar vad som spelas hemma.', tool_calls: [call('t1')] },
-            { role: 'assistant', content: 'Kollar vad som spelas hemma.', tool_calls: [call('t2')] },
+            { role: 'assistant', content: 'Kollar vad som spelas i köket.', tool_calls: [call('t1')] },
+            { role: 'assistant', content: 'Kollar vad som spelas i köket.', tool_calls: [call('t2')] },
             { role: 'assistant', content: null, tool_calls: [call('t3')] },
             { role: 'assistant', content: 'Pausad i köket.' }
         ]);
@@ -381,12 +382,12 @@ describe('ftb-agent node', function () {
             { id: 'agent1', type: 'ftb-agent', tools: ['tools1'] }
         ]);
         createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', access: { mode: 'all' } });
-        const { msg, progress } = await run(createAgent(RED, {}), { payload: 'vad spelas?', spectrum: { spaceId: 'sp1', person: 'fredrik' },
+        const { msg, progress } = await run(createAgent(RED, {}), { payload: 'vad spelas?', spectrum: { spaceId: 'sp1', person: 'alex' },
             conversation: { id: 's', thread: 'sp1', history: [{ role: 'user', content: 'hemligt' }], language: 'sv' }, context: 'kanal' });
         assert.strictEqual(msg.payload, 'Pausad i köket.');
-        assert.deepStrictEqual(progress.map(p => p.payload), ['Kollar vad som spelas hemma.', 'Använder atv_status']);
-        assert.deepStrictEqual(progress[0].spectrum, { spaceId: 'sp1', person: 'fredrik' });
-        assert.strictEqual(progress[0].progress.note, 'Kollar vad som spelas hemma.');
+        assert.deepStrictEqual(progress.map(p => p.payload), ['Kollar vad som spelas i köket.', 'Använder atv_status']);
+        assert.deepStrictEqual(progress[0].spectrum, { spaceId: 'sp1', person: 'alex' });
+        assert.strictEqual(progress[0].progress.note, 'Kollar vad som spelas i köket.');
         for (const k of ['conversation', 'context', 'parts']) assert.strictEqual(progress[0][k], undefined);
         assert.ok(!JSON.stringify(progress).includes('hemligt'));
         // The progress is a copy: changing it does not change the turn.
@@ -401,7 +402,7 @@ describe('ftb-agent node', function () {
             callTool: async (name, args) => { calls.push(name); return { ok: true, text: '[]' }; }
         };
         const m = model([
-            { role: 'assistant', tool_calls: [{ id: 't1', type: 'function', function: { name: 'nodered_hemma__list_flows', arguments: '{}' } }] },
+            { role: 'assistant', tool_calls: [{ id: 't1', type: 'function', function: { name: 'nodered_home__list_flows', arguments: '{}' } }] },
             { role: 'assistant', content: 'None.' }
         ]);
         const nodes = { model1: m, srv: server };
@@ -410,11 +411,11 @@ describe('ftb-agent node', function () {
             { id: 'tools1', type: 'ftb-agent-mcp', wires: [] },
             { id: 'agent1', type: 'ftb-agent', tools: ['tools1'] }
         ]);
-        createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', toolPrefix: 'nodered_hemma',
+        createMcpNode(RED, nodes, { id: 'tools1', connection: 'local', provider: 'srv', toolPrefix: 'nodered_home',
             access: { mode: 'approved', allow: ['list_flows'], known: ['list_flows', 'delete_flow'] } });
         const { msg } = await run(createAgent(RED, {}), { payload: 'flows?' });
         assert.strictEqual(msg.payload, 'None.');
-        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['nodered_hemma__list_flows', 'read_result']);
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['nodered_home__list_flows', 'read_result']);
         assert.deepStrictEqual(calls, ['list_flows']);
     });
 
@@ -463,7 +464,7 @@ describe('ftb-agent node', function () {
             ['s2', 'logs', 'Someone asks\nfor logs.', 'Tail 50 lines.'],
             ['s3', 'restart', 'A duplicate.', 'Ignored.']]) {
             const n = new EventEmitter();
-            RED.types['ftb-agent-skill'].call(n, { id, name, description, instructions });
+            RED.types['ftb-agent-skill'].call(n, { id, name, skill: skillText(name, description, instructions) });
             nodes[id] = n;
         }
         const node = createAgent(RED, { instructions: 'Be brief.', prefixTime: false });
@@ -525,7 +526,7 @@ describe('ftb-agent node', function () {
         delete require.cache[require.resolve(AGENT_SKILL)];
         require(AGENT_SKILL)(RED);
         const s = new EventEmitter();
-        RED.types['ftb-agent-skill'].call(s, { id: 's1', name: 'logs', description: 'Someone asks for logs.', instructions: 'Tail 50 lines.' });
+        RED.types['ftb-agent-skill'].call(s, { id: 's1', name: 'logs', skill: skillText('logs', 'Someone asks for logs.', 'Tail 50 lines.') });
         nodes.s1 = s;
 
         const { msg } = await run(createAgent(RED, { instructions: 'Be brief.', prefixTime: false }), { payload: 'ask in the kitchen' });
@@ -552,18 +553,18 @@ describe('ftb-agent node', function () {
             { id: 'ta', type: 'ftb-agent-mcp' }, { id: 'tb', type: 'ftb-agent-mcp' }, { id: 'tc', type: 'ftb-agent-mcp' }
         ]);
         const all = { mode: 'all' };
-        createMcpNode(RED, nodes, { id: 'ta', name: 'Hemma', connection: 'local', provider: 'pa', access: all, ownInstructions: 'Lamps first.' });
+        createMcpNode(RED, nodes, { id: 'ta', name: 'Home', connection: 'local', provider: 'pa', access: all, ownInstructions: 'Lamps first.' });
         createMcpNode(RED, nodes, { id: 'tb', name: 'Hindsight', connection: 'local', provider: 'pb', access: all,
             includeServerInstructions: false, ownInstructions: 'Recall before you answer.' });
         createMcpNode(RED, nodes, { id: 'tc', name: 'Down', connection: 'local', provider: 'pc', access: all, ownInstructions: 'Still here.' });
 
         const { msg } = await run(createAgent(RED, { instructions: 'Be brief.', prefixTime: false }), { payload: 'q' });
         assert.strictEqual(msg.payload, 'done');
-        assert.strictEqual(m.seen[0].messages[0].content, 'Be brief.\n\n## Hemma\n\nServed A.\n\nLamps first.'
+        assert.strictEqual(m.seen[0].messages[0].content, 'Be brief.\n\n## Home\n\nServed A.\n\nLamps first.'
             + '\n\n## Hindsight\n\nRecall before you answer.\n\n## Down\n\nStill here.');
     });
 
-    it('offers the skills an MCP server has, unless the MCP Client says no, and runs on when they fail (0.29.0)', async function () {
+    it('offers the skills an MCP server has, unless the MCP Client says no, and runs on when they fail', async function () {
         const text = '---\nname: music\ndescription: Plays the usual.\n---\n\nVolume first.\n';
         const uri = 'skill://music/SKILL.md';
         const entry = { uri, frontmatter: { name: 'music', description: 'Plays the usual.' }, resources: [{ uri, size: Buffer.byteLength(text),
@@ -608,7 +609,7 @@ describe('ftb-agent node', function () {
         delete require.cache[require.resolve(AGENT_KNOWLEDGE)];
         require(AGENT_KNOWLEDGE)(RED);
         for (const cfg of [
-            { id: 'k1', name: 'Family', source: 'text', text: '  Fredrik and Peggy.\n' },
+            { id: 'k1', name: 'Family', source: 'text', text: '  Alex and Robin.\n' },
             { id: 'k2', name: 'Speakers', source: 'context', keyType: 'global', key: '#:(file)::knowledge.speakers' },
             { id: 'k3', name: 'Empty', source: 'context', keyType: 'flow', key: 'knowledge.none' },
             { id: 'k5', name: 'Rooms', source: 'context', keyType: 'flow', key: 'knowledge.rooms' },
@@ -622,7 +623,7 @@ describe('ftb-agent node', function () {
         const node = createAgent(RED, { instructions: 'Be brief.', prefixTime: false });
         const first = await run(node, { payload: 'q', context: 'Channel: iMessage.' });
         assert.strictEqual(m.seen[0].messages[0].content,
-            'Be brief.\n\n## Family\n\nFredrik and Peggy.\n\n## Speakers\n\nKitchen: Sonos Era 100.\n\n## Rooms\n\nKitchen, hall.\n\nChannel: iMessage.');
+            'Be brief.\n\n## Family\n\nAlex and Robin.\n\n## Speakers\n\nKitchen: Sonos Era 100.\n\n## Rooms\n\nKitchen, hall.\n\nChannel: iMessage.');
         assert.deepStrictEqual(first.msg.agent.warnings, [
             'Knowledge "Empty" is empty (flow.knowledge.none)',
             'Two knowledge nodes are named "Family"; the agent gets the first one']);
@@ -703,12 +704,6 @@ describe('ftb-agent node', function () {
         assert.strictEqual(m.seen.length, 2);
     });
 
-    it('saved before 0.30.0, sends nothing on the output its tools were wired to, and says what to do', async function () {
-        const RED = red({ model1: model([{ role: 'assistant', content: 'ok' }]) }, [{ id: 'agent1', type: 'ftb-agent' }]);
-        const node = createAgent(RED, { wires: [[], [], ['tools1'], []] });
-        assert.match(node._status.text, /choose its tools again/);
-        assert.strictEqual((await run(node, { payload: 'q' })).msg.payload, 'ok');
-    });
 
     it('answers with the reason on output 1 when the model fails, or raises it to Catch', async function () {
         const failing = { model: 'm', chat: async () => { throw new Error('HTTP 401'); } };
@@ -738,7 +733,7 @@ describe('ftb-agent-mcp node', function () {
     it('shares one flows:started listener among all MCP Clients, removed with the last', async function () {
         const provider = { listTools: () => [{ name: 'get', readOnly: true }], callTool: async () => ({ ok: true, text: '' }) };
         const nodes = { srv: provider };
-        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server', name: 'hemma' },
+        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server', name: 'home' },
             { id: 'a', type: 'ftb-agent', tools: Array.from({ length: 12 }, (_, i) => 't' + i) }]);
         delete require.cache[require.resolve(AGENT_MCP)];
         require(AGENT_MCP)(RED);
@@ -762,13 +757,13 @@ describe('ftb-agent-mcp node', function () {
     it('shows how many tools are offered and how many new ones wait, once the flows have started', async function () {
         const provider = { listTools: () => [{ name: 'get', readOnly: true }, { name: 'set' }, { name: 'added' }], callTool: async () => ({ ok: true, text: '' }) };
         const nodes = { srv: provider };
-        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server', name: 'hemma' }, { id: 'a', type: 'ftb-agent', tools: ['t'] }]);
+        const RED = red(nodes, [{ id: 'srv', type: 'ftb-mcp-server', name: 'home' }, { id: 'a', type: 'ftb-agent', tools: ['t'] }]);
         const n = createMcpNode(RED, nodes, { id: 't', connection: 'local', provider: 'srv',
             access: { mode: 'approved', allow: ['get'], known: ['get', 'set'] } });
         RED.events.emit('flows:started');
         await flush();
         assert.deepStrictEqual(n._status, { fill: 'yellow', shape: 'dot', text: '1 of 3 tools, 1 new not approved' });
-        assert.strictEqual(n.agentToolSource().label, 'MCP Server: hemma');
+        assert.strictEqual(n.agentToolSource().label, 'MCP Server: home');
         const all = await n.listAllTools();
         assert.deepStrictEqual(all.map(t => [t.name, t.approved]), [['get', true], ['set', false], ['added', false]]);
     });
@@ -825,18 +820,18 @@ describe('ftb-agent-mcp node', function () {
         };
         const nodes = { model1: m, srv };
         const RED = red(nodes, [
-            { id: 'agent1', type: 'ftb-agent', identity: 'idHemmet', tools: ['tc'] },
+            { id: 'agent1', type: 'ftb-agent', identity: 'idHouse', tools: ['tc'] },
             { id: 'tc', type: 'ftb-agent-mcp', wires: [] }
         ]);
-        createMcpNode(RED, nodes, { id: 'tc', name: 'Hemma', connection: 'server', server: 'srv', access: { mode: 'all' } });
-        await run(createAgent(RED, { identity: 'idHemmet' }), { payload: 'q' });
-        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['as_idHemmet', 'read_result']);
+        createMcpNode(RED, nodes, { id: 'tc', name: 'Home', connection: 'server', server: 'srv', access: { mode: 'all' } });
+        await run(createAgent(RED, { identity: 'idHouse' }), { payload: 'q' });
+        assert.deepStrictEqual(m.seen[0].tools.map(t => t.function.name), ['as_idHouse', 'read_result']);
 
         const { msg } = await run(createAgent(RED, {}), { payload: 'q' });
         assert.ok(JSON.stringify(msg.agent.warnings).includes('this agent has none'), JSON.stringify(msg.agent.warnings));
     });
 
-    it('tells the flow about the server, new tools and each call, without the answer (0.30.0)', async function () {
+    it('tells the flow about the server, new tools and each call, without the answer', async function () {
         let down = true;
         const server = {
             listTools: () => { if (down) throw new Error('not answering'); return [{ name: 'lamp', inputSchema: { type: 'object', properties: {} } }, { name: 'new' }]; },
@@ -853,13 +848,13 @@ describe('ftb-agent-mcp node', function () {
             access: { mode: 'approved', allow: ['lamp'], known: ['lamp'] } });
         const sent = [];
         client.on('sent', x => sent.push(x));
-        const node = createAgent(RED, { name: 'Hemmet' });
+        const node = createAgent(RED, { name: 'House' });
         const ask = { payload: 'lamp on', jwtClaims: { sub: 'u1' }, correlationId: 'q1' };
         await run(node, { ...ask });
         assert.strictEqual(client._status.fill, 'red');
         down = false;
         await run(node, { ...ask });
-        const about = { client: 'Home', server: 'Home', agent: 'Hemmet' };
+        const about = { client: 'Home', server: 'Home', agent: 'House' };
         assert.deepStrictEqual(sent.slice(0, 3), [
             { topic: 'server', payload: { ...about, reason: 'not answering', state: 'error' } },
             { topic: 'server', payload: { ...about, state: 'ok', previous: 'error' } },
@@ -870,7 +865,7 @@ describe('ftb-agent-mcp node', function () {
         assert.deepStrictEqual(call, { topic: 'call', correlationId: 'q1',
             payload: { ...about, caller: 'u1', tool: 'lamp', args: { on: true }, ok: true, chars: 14 } });
         assert.strictEqual(sent.length, 4);
-        assert.strictEqual(client._status.text, 'Hemmet: lamp');
+        assert.strictEqual(client._status.text, 'House: lamp');
         client.emit('close', () => {});
     });
 
@@ -882,25 +877,9 @@ describe('ftb-agent-mcp node', function () {
         const n = new EventEmitter();
         RED.types['ftb-agent-mcp'].call(n, { id: 'old', connection: 'local', provider: 'srv', access: { mode: 'all' } });
         assert.deepStrictEqual(n._status, { fill: 'red', shape: 'ring', text: 'no MCP server node' });
-        return n.agentToolSource().list().then(() => assert.fail('listed'), e => assert.match(e.message, /moved there in 0\.19\.0/));
+        return n.agentToolSource().list().then(() => assert.fail('listed'), e => assert.match(e.message, /No MCP server node chosen/));
     });
 
-    it('takes over the headers of the MCP Client it was moved from, and keeps its own', function () {
-        const nodes = {};
-        const RED = red(nodes, []);
-        const added = [];
-        RED.nodes.getCredentials = id => (id === 'ag-tools-web' ? { headers: '{"Authorization":"Bearer k"}' } : null);
-        RED.nodes.addCredentials = (id, c) => { added.push([id, c.headers]); return Promise.resolve(); };
-        delete require.cache[require.resolve(AGENT_MCP)];
-        require(AGENT_MCP)(RED);
-        const moved = createMcpServerNode(RED, nodes, { id: 'mcps-web', url: 'http://w/mcp', auth: 'headers', movedFrom: 'ag-tools-web' });
-        assert.strictEqual(moved.credentials.headers, '{"Authorization":"Bearer k"}');
-        assert.deepStrictEqual(added, [['mcps-web', '{"Authorization":"Bearer k"}']]);
-        const own = createMcpServerNode(RED, nodes, { id: 'mcps-web2', url: 'http://w/mcp', auth: 'headers', movedFrom: 'ag-tools-web',
-            credentials: { headers: '{"Authorization":"Bearer mine"}' } });
-        assert.strictEqual(own.credentials.headers, '{"Authorization":"Bearer mine"}');
-        assert.strictEqual(added.length, 1);
-    });
 
     it('reaches a remote server with the headers credential, ${ENV} resolved', async function () {
         const seen = [];
@@ -1002,20 +981,20 @@ describe('ftb-agent with delegated access', function () {
     }
 
     it('uses the login bound to the conversation\'s caller, whichever account it was made with', async function () {
-        saveLogin('peggy', 'sub-peapod');
-        saveLogin('fredrik', 'sub-fredrik');
+        saveLogin('robin', 'sub-work');
+        saveLogin('alex', 'sub-alex');
         const w = world();
-        await ask(w, 'fredrik');
-        assert.deepStrictEqual([...new Set(reached)], ['sub-fredrik']);
+        await ask(w, 'alex');
+        assert.deepStrictEqual([...new Set(reached)], ['sub-alex']);
         reached.length = 0;
-        await ask(w, 'peggy', { jwtClaims: { sub: 'sub-fredrik', preferred_username: 'fredrik' } });
-        assert.deepStrictEqual([...new Set(reached)], ['sub-peapod']);
+        await ask(w, 'robin', { jwtClaims: { sub: 'sub-alex', preferred_username: 'alex' } });
+        assert.deepStrictEqual([...new Set(reached)], ['sub-work']);
     });
 
     it('gives a question without a caller nobody\'s access and no login, whatever its claims say', async function () {
-        saveLogin('peggy', 'sub-peggy');
+        saveLogin('robin', 'sub-robin');
         const w = world();
-        const msg = await ask(w, '', { jwtClaims: { sub: 'sub-peggy', preferred_username: 'peggy' } });
+        const msg = await ask(w, '', { jwtClaims: { sub: 'sub-robin', preferred_username: 'robin' } });
         assert.deepStrictEqual([reached, codes], [[], 0]);
         assert.strictEqual(msg.payload, 'Svar.');
         assert.match(w.m.seen[0].messages[0].content, /Not available: Inbox is only used with the access of the person asking/);
@@ -1023,52 +1002,52 @@ describe('ftb-agent with delegated access', function () {
     });
 
     it('reads the user from the field chosen on the server, and only from there', async function () {
-        saveLogin('peggy', 'sub-peggy');
-        saveLogin('fredrik', 'sub-fredrik');
-        await ask(world({ user: 'who.name' }), 'fredrik', { who: { name: 'peggy' } });
-        assert.deepStrictEqual([...new Set(reached)], ['sub-peggy']);
+        saveLogin('robin', 'sub-robin');
+        saveLogin('alex', 'sub-alex');
+        await ask(world({ user: 'who.name' }), 'alex', { who: { name: 'robin' } });
+        assert.deepStrictEqual([...new Set(reached)], ['sub-robin']);
         reached.length = 0;
         for (const who of [undefined, { name: '' }, { name: ' ' }, { name: { a: 1 } }]) {
-            await ask(world({ user: 'who.name' }), 'fredrik', who ? { who } : {});
+            await ask(world({ user: 'who.name' }), 'alex', who ? { who } : {});
         }
         assert.deepStrictEqual(reached, []);
     });
 
     it('takes a caller a flow has set, without a Conversation', async function () {
-        saveLogin('peggy', 'sub-peggy');
+        saveLogin('robin', 'sub-robin');
         const w = world();
-        const { msg } = await run(createAgent(w.RED, { prefixTime: false, instructions: 'x' }), { payload: 'digest', conversation: { caller: 'peggy' } });
+        const { msg } = await run(createAgent(w.RED, { prefixTime: false, instructions: 'x' }), { payload: 'digest', conversation: { caller: 'robin' } });
         assert.strictEqual(msg.payload, 'Svar.');
-        assert.deepStrictEqual([...new Set(reached)], ['sub-peggy']);
+        assert.deepStrictEqual([...new Set(reached)], ['sub-robin']);
     });
 
     it('offers the one asking a login when they have none, though another has', async function () {
-        saveLogin('fredrik', 'sub-fredrik');
+        saveLogin('alex', 'sub-alex');
         const w = world();
-        const msg = await ask(w, 'peggy');
+        const msg = await ask(w, 'robin');
         assert.match(msg.payload, /^Svar\.\n\nLogga in för Inbox: https:\/\/id\.example\/device\?code=WXYZ-9876 \(kod WXYZ-9876, gäller till \d\d:\d\d\)$/);
-        assert.match(w.m.seen[0].messages[0].content, /Not available: peggy is not logged in to Inbox\. A login link/);
-        assert.deepStrictEqual(msg.agent.logins.map(l => [l.server, l.person, l.offered]), [['Inbox', 'peggy', true]]);
-        assert.deepStrictEqual(w.mcp._status, { fill: 'yellow', shape: 'ring', text: 'waiting for peggy to log in' });
+        assert.match(w.m.seen[0].messages[0].content, /Not available: robin is not logged in to Inbox\. A login link/);
+        assert.deepStrictEqual(msg.agent.logins.map(l => [l.server, l.person, l.offered]), [['Inbox', 'robin', true]]);
+        assert.deepStrictEqual(w.mcp._status, { fill: 'yellow', shape: 'ring', text: 'waiting for robin to log in' });
         assert.deepStrictEqual(reached, []);
         w.server.emit('close', () => {});
     });
 
     it('lists who has logged in and with which account, without a token, and forgets a login', function () {
-        saveLogin('peggy', 'sub-peapod');
-        saveLogin('fredrik', 'sub-fredrik');
+        saveLogin('robin', 'sub-work');
+        saveLogin('alex', 'sub-alex');
         kept().set('mcps-other:x', { refreshToken: 'rt-x', user: 'x', sub: 'sub-x' });
         const w = world();
-        assert.deepStrictEqual(w.server.logins.list().map(l => [l.user, l.account]).sort(), [['fredrik', 'sub-fredrik'], ['peggy', 'sub-peapod']]);
+        assert.deepStrictEqual(w.server.logins.list().map(l => [l.user, l.account]).sort(), [['alex', 'sub-alex'], ['robin', 'sub-work']]);
         assert.ok(!JSON.stringify(w.server.logins.list()).includes('rt-'));
-        w.server.logins.logout('peggy');
-        assert.strictEqual(kept().get('mcps-inbox:peggy'), null);
-        assert.deepStrictEqual(w.server.logins.list().map(l => l.user), ['fredrik']);
+        w.server.logins.logout('robin');
+        assert.strictEqual(kept().get('mcps-inbox:robin'), null);
+        assert.deepStrictEqual(w.server.logins.list().map(l => l.user), ['alex']);
         assert.ok(kept().get('mcps-other:x'));
     });
 
     it('answers the editor who has logged in, and logs out by user', function () {
-        saveLogin('peggy', 'sub-peggy');
+        saveLogin('robin', 'sub-robin');
         const w = world();
         const routes = {};
         const at = m => (url, auth, h) => { routes[m + ' ' + url] = h; };
@@ -1081,27 +1060,27 @@ describe('ftb-agent with delegated access', function () {
             return res;
         };
         const URL_ = '/ftb-agent-mcp-server/:id/logins';
-        assert.deepStrictEqual(call('GET ' + URL_, 'mcps-inbox').body.logins.map(l => l.user), ['peggy']);
-        assert.deepStrictEqual(call('DELETE ' + URL_, 'mcps-inbox', { user: 'peggy' }).body, { logins: [] });
+        assert.deepStrictEqual(call('GET ' + URL_, 'mcps-inbox').body.logins.map(l => l.user), ['robin']);
+        assert.deepStrictEqual(call('DELETE ' + URL_, 'mcps-inbox', { user: 'robin' }).body, { logins: [] });
         assert.strictEqual(call('GET ' + URL_, 'inbox').code, 404);
     });
 
     it('fetches the tools for the editor with a kept login, and says so when there is none', async function () {
         await assert.rejects(world().mcp.listAllTools({ refresh: true }), /Nobody has logged in to Inbox yet/);
-        saveLogin('fredrik', 'sub-fredrik');
+        saveLogin('alex', 'sub-alex');
         assert.deepStrictEqual((await world().mcp.listAllTools({ refresh: true })).map(t => t.name), ['list_mail']);
     });
 
     it('leaves the line of an orchestrator\'s task to the agent that sums up, which has the same correlation id', async function () {
         const logins = require('../lib/logins');
-        logins.register('corr-d', { key: 'inbox', label: 'Inbox', person: 'peggy', url: 'https://id.example/d', code: 'K', expiresAt: 0 });
+        logins.register('corr-d', { key: 'inbox', label: 'Inbox', person: 'robin', url: 'https://id.example/d', code: 'K', expiresAt: 0 });
         const m = model(req => ({ role: 'assistant', content: 'svar ' + req.messages.length }));
         const RED = red({ model1: m });
         const node = createAgent(RED, { prefixTime: false, instructions: 'x' });
         const task = await run(node, { payload: 'mejlen', correlationId: 'corr-d', _dispatchId: 'd1',
-            dispatch: { mode: 'orchestrator', kind: 'task', route: 'Peapod', question: 'q' } });
+            dispatch: { mode: 'orchestrator', kind: 'task', route: 'Work', question: 'q' } });
         assert.strictEqual(task.msg.payload, 'svar 2');
-        const sum = await run(node, { payload: 'The question: nya mejl?\n\nThe specialists answered:\n\n## Peapod\nsvar 2', correlationId: 'corr-d',
+        const sum = await run(node, { payload: 'The question: nya mejl?\n\nThe specialists answered:\n\n## Work\nsvar 2', correlationId: 'corr-d',
             _dispatchId: 'd2', dispatch: { mode: 'orchestrator', kind: 'summary', question: 'nya mejl?' } });
         assert.match(sum.msg.payload, /\n\nLog in for Inbox: https:\/\/id\.example\/d \(code K, /);
     });
@@ -1176,11 +1155,11 @@ describe('ftb-agent-dispatcher as a router', function () {
         const node = createDispatcher(RED, { mode: 'router' });
         const dout = createDispatcherOut(RED);
         const out = sent(node);
-        await input(node, { payload: 'which flows run on haven?', _mcpCallId: 'call-7' });
+        await input(node, { payload: 'which flows run on server?', _mcpCallId: 'call-7' });
         assert.deepStrictEqual(out[0].map(o => !!o), [false, false, false, false, true, false]);
         const task = sentOn(out, 4)[0];
         assert.deepStrictEqual([task.payload, task._mcpCallId, task.dispatch.from, task.dispatch.route, task.dispatch.chain],
-            ['which flows run on haven?', undefined, 'Bob', 'Node-RED', ['disp1']]);
+            ['which flows run on server?', undefined, 'Bob', 'Node-RED', ['disp1']]);
         await back(dout, Object.assign({}, task, { payload: 'Nine, but not docker02.', dispatchReport: { done: 'Nine', missing: 'docker02' } }));
         const answer = sentOn(out, 0)[0];
         assert.deepStrictEqual([answer.payload, answer._mcpCallId], ['Nine, but not docker02.', 'call-7']);
@@ -1194,11 +1173,6 @@ describe('ftb-agent-dispatcher as a router', function () {
             /already part of this call chain/);
     });
 
-    it('reads a node saved before 0.23.0: an orchestrator if it owned the question, a router otherwise', function () {
-        const { dispatcherMode } = require(DISPATCHER);
-        assert.deepStrictEqual([{ owns: true, mode: 'auto' }, { mode: 'many' }, {}, { mode: 'orchestrator' }, { mode: 'router', owns: true }].map(dispatcherMode),
-            ['orchestrator', 'router', 'router', 'orchestrator', 'router']);
-    });
 });
 
 describe('ftb-agent-conversation nodes', function () {
@@ -1209,7 +1183,7 @@ describe('ftb-agent-conversation nodes', function () {
             protocolText: '[Reaktioner: svara med [reagera: 👍] eller TYST.]', resetText: 'Kontexten är rensad. Nästa meddelande börjar om.' },
             { thread: 'spectrum.spaceId', instruction: '[Kanal: iMessage.]' });
         const cin = c.cin;
-        const chat = (payload, extra) => Object.assign({ payload, spectrum: { spaceId: 'sp1', messageId: 'm1' }, jwtClaims: { sub: 'fredrik' } }, extra);
+        const chat = (payload, extra) => Object.assign({ payload, spectrum: { spaceId: 'sp1', messageId: 'm1' }, jwtClaims: { sub: 'alex' } }, extra);
 
         cin.emit('input', chat('Tvätten är klar.', { topic: 'note' }), () => {}, () => {});
         const turn = await c.say(chat('va?', { context: 'Known.' }));
@@ -1220,7 +1194,7 @@ describe('ftb-agent-conversation nodes', function () {
 
         const out = await c.done(Object.assign(turn, { payload: '[reagera: 👍] Tvättmaskinen.' }));
         assert.deepStrictEqual([out.payload, out.reaction, out.spectrum.spaceId], ['Tvättmaskinen.', { emoji: '👍' }, 'sp1']);
-        assert.strictEqual(RED.kept('ftb-agents:conversation:fredrik:sp1').messages[1].content, '[reagera: 👍] Tvättmaskinen.');
+        assert.strictEqual(RED.kept('ftb-agents:conversation:alex:sp1').messages[1].content, '[reagera: 👍] Tvättmaskinen.');
         const silent = await c.done(Object.assign({}, out, { payload: 'TYST' }));
         assert.deepStrictEqual([silent.payload, silent.reaction], ['', undefined]);
         // Only its own turns: one of another Conversation, or a message with no turn, is passed over.
@@ -1235,7 +1209,7 @@ describe('ftb-agent-conversation nodes', function () {
         cin.emit('input', chat('/nystart'), () => {}, () => {});
         await new Promise(r => setTimeout(r, 20));
         assert.deepStrictEqual(c.events.slice(-1).map(e => [e.topic, e.payload, e.typing]), [['reset', 'Kontexten är rensad. Nästa meddelande börjar om.', false]]);
-        assert.strictEqual(RED.kept('ftb-agents:conversation:fredrik:sp1'), undefined);
+        assert.strictEqual(RED.kept('ftb-agents:conversation:alex:sp1'), undefined);
         c.stop();
     });
 });
@@ -1286,16 +1260,15 @@ describe('ftb-agent behind a dispatcher', function () {
         assert.ok(m.seen[0].tools.some(t => t.function.name === 'report_back'));
     });
 
-    it('refuses a message whose dispatch chain already holds it, and warns about memory settings from before 0.9.0', async function () {
+    it('refuses a message whose dispatch chain already holds it, and runs nothing', async function () {
         const RED = red({ model1: model([]) }, []);
-        const agent = createAgent(RED, { id: 'a1', memoryScope: 'shared', memory: 'answers' });
-        assert.match(agent._warnings[0], /Memory now lives in the Conversation nodes/);
+        const agent = createAgent(RED, { id: 'a1' });
         const { msg } = await run(agent, { payload: 'q', dispatch: { mode: 'router', chain: ['a1'] } });
         assert.match(msg.payload, /already part of this call chain/);
     });
 });
 
-describe('ftb-agent, a call that repeats itself (0.28.0)', function () {
+describe('ftb-agent, a call that repeats itself', function () {
     const trace = require('../lib/trace');
     it('answers from what it has, and says so in msg.agent, the status and the trace', async function () {
         const m = model((req, n) => req.toolChoice === 'none' ? { role: 'assistant', content: 'found nothing' }
@@ -1472,7 +1445,7 @@ describe('ftb-agent confirmation', function () {
     });
 
     it('refuses such a call without a conversation or an approval flow', async function () {
-        for (const msg of [{ payload: 'restart web' }, { payload: 'restart web', conversation: { caller: 'peggy' } }]) {
+        for (const msg of [{ payload: 'restart web' }, { payload: 'restart web', conversation: { caller: 'robin' } }]) {
             const { node, m, calls, c } = setup([restart({}, null), said('I would restart web.')]);
             open.push(c);
             const r = await runAll(node, msg);
@@ -1516,7 +1489,7 @@ describe('ftb-agent confirmation', function () {
     });
 });
 
-// ── Dispatcher Out and the orchestrator (0.21.0, modes 0.23.0) ─────────────────────────────────────────────────
+// ── Dispatcher Out and the orchestrator (modes 0.23.0) ─────────────────────────────────────────────────
 const DISPATCHER_OUT = path.join(__dirname, '..', 'nodes', 'agent-dispatcher-out.js');
 
 function createDispatcherOut(RED) {
@@ -1577,8 +1550,8 @@ describe('ftb-agent-dispatcher as an orchestrator', function () {
         const node = createDispatcher(RED, { mode: 'orchestrator' });
         const dout = createDispatcherOut(RED);
         const out = sent(node);
-        const msg = { payload: 'is caddy up?', _mcpCallId: 'call-1', spectrum: { spaceId: 'sp' }, jwtClaims: { sub: 'fredrik' },
-            context: '[Kanal: iMessage.]', conversation: { id: 's1', thread: 't', key: 'k', turn: 3, caller: 'fredrik', memory: true,
+        const msg = { payload: 'is caddy up?', _mcpCallId: 'call-1', spectrum: { spaceId: 'sp' }, jwtClaims: { sub: 'alex' },
+            context: '[Kanal: iMessage.]', conversation: { id: 's1', thread: 't', key: 'k', turn: 3, caller: 'alex', memory: true,
                 history: [{ role: 'user', content: 'earlier' }], language: 'sv' } };
         await input(node, msg);
         await until(() => sentOn(out, 3).length);
@@ -1588,7 +1561,7 @@ describe('ftb-agent-dispatcher as an orchestrator', function () {
         assert.strictEqual(task.spectrum, undefined);
         assert.strictEqual(typeof task._dispatchId, 'string');
         assert.deepStrictEqual([task.dispatch.mode, task.dispatch.kind, task.dispatch.from, task.dispatch.chain], ['orchestrator', 'question', 'Bob', ['disp1']]);
-        assert.deepStrictEqual(task.jwtClaims, { sub: 'fredrik' });
+        assert.deepStrictEqual(task.jwtClaims, { sub: 'alex' });
         assert.strictEqual(task.context, '[Kanal: iMessage.]');
         assert.deepStrictEqual([task.conversation.thread, task.conversation.key, task.conversation.turn], [undefined, undefined, undefined]);
         assert.deepStrictEqual(task.conversation.history, [{ role: 'user', content: 'earlier' }]);
@@ -1643,7 +1616,7 @@ describe('ftb-agent-dispatcher as an orchestrator', function () {
         assert.strictEqual(sum.dispatch.kind, 'summary');
         assert.match(sum.payload, /^The question: why no caddy alert\?[\s\S]*## Docker\n[\s\S]*\(Missing: [\s\S]*## Node-RED\nNo alert flow is deployed\.[\s\S]*Write the answer to the person/);
         assert.ok(sentOn(out, STATUS).some(s => s.payload === 'Summing up'));
-        await back(dout, Object.assign({}, sum, { payload: 'Caddy restarted, and no alert flow is deployed.', agent: { name: 'Fredrik' } }));
+        await back(dout, Object.assign({}, sum, { payload: 'Caddy restarted, and no alert flow is deployed.', agent: { name: 'Alex' } }));
         const answer = sentOn(out, ANSWER)[0];
         assert.deepStrictEqual([answer.payload, answer._mcpCallId, answer.dispatch.agent.rounds, answer.dispatch.agent.routedTo],
             ['Caddy restarted, and no alert flow is deployed.', 'c2', 2, ['Docker', 'Node-RED', 'generalist']]);
@@ -1781,7 +1754,7 @@ describe('the trace of a question', function () {
             const dout = createDispatcherOut(RED);
             const out = sent(disp);
             const agent = createAgent(RED, { name: 'Docker', tools: ['tools1'] });
-            const turn = await c.say({ _msgid: 'm1', payload: 'is caddy up?', sessionId: 's', jwtClaims: { sub: 'fredrik' } });
+            const turn = await c.say({ _msgid: 'm1', payload: 'is caddy up?', sessionId: 's', jwtClaims: { sub: 'alex' } });
             await input(disp, turn);
             await until(() => sentOn(out, 3).length);
             const r = await run(agent, sentOn(out, 3)[0]);
@@ -1793,7 +1766,7 @@ describe('the trace of a question', function () {
         assert.deepStrictEqual([...new Set(events.map(e => e.question))], ['m1']);
         assert.strictEqual(new Set(events.map(e => e.session)).size, 1);
         const [turn, route, agent, answer, end] = events;
-        assert.deepStrictEqual([turn.input, turn.caller], ['is caddy up?', 'fredrik']);
+        assert.deepStrictEqual([turn.input, turn.caller], ['is caddy up?', 'alex']);
         assert.deepStrictEqual([route.kind, route.round, route.tasks, route.offered], ['handoff', 1, [{ route: 'Docker' }], ['Docker', 'Node-RED', 'generalist']]);
         assert.deepStrictEqual([agent.from, agent.route, agent.kind, agent.answer], ['Bob', 'Docker', 'question', 'Caddy is up.']);
         assert.deepStrictEqual(agent.toolCalls.map(t => [t.tool, t.ok, t.args]), [['read_result', false, { id: 'r7' }]]);

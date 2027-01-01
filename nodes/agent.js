@@ -44,7 +44,6 @@ const { READ_TOOL } = require('../lib/result-store');
 const trace = require('../lib/trace');
 
 const APPROVAL_PORT = 2;
-const OUTPUTS = 3;
 
 // Which agents a run is nested in. An agent that is reached again through a local tool would
 // otherwise call itself until something times out.
@@ -100,10 +99,6 @@ module.exports = function (RED) {
         const maxSteps  = Number(config.maxSteps) || 10;
         const capChars  = config.capChars === '' || config.capChars === undefined ? 40000 : Number(config.capChars);
         const timeoutMs = (Number(config.timeout) || 120) * 1000;
-        if (config.memory !== undefined && config.memory !== 'off') {
-            node.warn('Memory now lives in the Conversation nodes (0.9.0): put Conversation In before this agent '
-                + 'and Conversation Out after it. The agent\'s own memory settings are ignored.');
-        }
         const toolSearchMode = ['off', 'on'].includes(config.toolSearch) ? config.toolSearch : 'auto';
         const toolSearchChars = config.toolSearchChars === '' || config.toolSearchChars === undefined
             ? 12000 : Number(config.toolSearchChars);
@@ -112,14 +107,7 @@ module.exports = function (RED) {
         if (approve.error) node.warn('"Approve with" is not a valid pattern (' + approve.error + '); the default is used.');
         const approvalMinutes = config.approvalMinutes === '' || config.approvalMinutes === undefined ? 15 : Number(config.approvalMinutes);
         const approvalWaitMs = (config.approvalWait === '' || config.approvalWait === undefined ? 60 : Number(config.approvalWait)) * 1000;
-        // Saved before 0.30.0 the node had a fourth output, and the tools were wired to the third, which
-        // now is approval: nothing goes out there until the node is saved anew.
-        const old = Array.isArray(config.wires) && config.wires.length > OUTPUTS;
-        if (old) {
-            node.error('LLM-Agent "' + name + '" was saved before 0.30.0: choose its tools, skills and knowledge in '
-                + 'the dialog, and deploy. Until then it runs without them.');
-        }
-        const approvalWired = () => !old && Array.isArray(config.wires) && Array.isArray(config.wires[APPROVAL_PORT])
+        const approvalWired = () => Array.isArray(config.wires) && Array.isArray(config.wires[APPROVAL_PORT])
             && config.wires[APPROVAL_PORT].length > 0;
         // Runs waiting for a flow's answer, by request id; and requests answered in the conversation,
         // which a flow may still approve later — with the message they came with, so the answer goes
@@ -129,9 +117,9 @@ module.exports = function (RED) {
 
         // What the agent has chosen, as it is now: tool sources, skills and knowledge (the skill and
         // knowledge nodes' promises, read on every run).
-        // MCP Clients that pass their server's instructions on (0.17.0) add a skill or a knowledge
+        // MCP Clients that pass their server's instructions on add a skill or a knowledge
         // block; the nodes' own skills and knowledge come first when two share a name. The skills the
-        // servers themselves offer (0.29.0) come beside them, under a name of their own.
+        // servers themselves offer come beside them, under a name of their own.
         const resources = async (signal, msg) => {
             const sources = [];
             const skills = [];
@@ -139,7 +127,7 @@ module.exports = function (RED) {
             const served = [];
             const offered = [];
             // Who the tools are asked for: an MCP Client on a server that uses the agent's identity
-            // connects as this agent's Identity (0.18.0), and one with delegated access as the user
+            // connects as this agent's Identity, and one with delegated access as the user
             // the message names.
             const agentCtx = { identity: config.identity || '', agent: name, msg };
             const chosen = chosenNodes(RED, node, config.tools);
@@ -161,8 +149,6 @@ module.exports = function (RED) {
 
         if (!model) {
             node.status({ fill: 'red', shape: 'ring', text: 'no model' });
-        } else if (old) {
-            node.status({ fill: 'red', shape: 'ring', text: 'choose its tools again (0.30.0)' });
         } else {
             node.status({});
         }

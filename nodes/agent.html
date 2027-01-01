@@ -160,7 +160,7 @@
                 <dd>The line the model wrote beside its tool calls, or "Använder &lt;tool&gt;" / "Using
                 &lt;tool&gt;" after <code>msg.conversation.language</code>. The same line goes once per run.</dd>
                 <dt>progress <span class="property-type">object</span></dt>
-                <dd><code>{ step, label, tool, source, note }</code> (the payload before 0.14.0).</dd>
+                <dd><code>{ step, label, tool, source, note }</code>.</dd>
             </dl>
             The turn's channel fields (<code>msg.spectrum</code> and the like) come along, copied;
             <code>conversation</code>, <code>context</code>, <code>parts</code> and <code>dispatch</code> do not.</li>
@@ -210,7 +210,7 @@
     </ul>
     <p>When a chosen node is deleted the agent is marked as not valid, and runs without it, with a
     warning. A disabled node is left out without one.</p>
-    <p><strong>Identity</strong> (optional, 0.18.0): the agent's own OAuth client. An MCP Client on an
+    <p><strong>Identity</strong> (optional): the agent's own OAuth client. An MCP Client on an
     <em>MCP server</em> node set to use <em>the identity of the agent that asks</em> connects as it, so
     agents sharing a server each reach it with their own access. Other MCP Clients keep the identity
     they name themselves.</p>
@@ -254,8 +254,7 @@
     <p>The agent keeps none of its own. Put <strong>Conversation In</strong> before it (or before a
     Dispatcher in front of it) and <strong>Conversation Out</strong> after it: the turn comes with the
     session's history, and Conversation Out writes it, whoever answered. Without them each message is
-    a conversation of its own. Before 0.9.0 the agent had memory settings; a node that still has them
-    says so in a warning, and they are ignored.</p>
+    a conversation of its own.</p>
 
     <h3>Confirmation</h3>
     <p>A tool marked <em>confirm</em> in its MCP Client is never called on the model's word alone. Text
@@ -319,7 +318,7 @@
             const twin = resources().find(n => n.id !== node.id && n.type === node.type && sameName(labelOf(n)) === name);
             return twin ? 'Another ' + ((node._def && node._def.paletteLabel) || 'node') + ' is named "' + labelOf(twin) + '"' : true;
         },
-        // "Used by: Fredrik, Peggy", last in the dialog of a node agents choose.
+        // "Used by: Home, Media", last in the dialog of a node agents choose.
         showUsedBy(node) {
             const names = agentsOf(node.id).map(labelOf).sort((a, b) => a.localeCompare(b));
             $('<div class="form-row">').append('<label><i class="fa fa-user-circle-o"></i> Used by</label>')
@@ -424,8 +423,8 @@
             model:        { value: '', type: 'ftb-agent-model', required: true },
             identity:     { value: '', type: 'ftb-agent-identity', required: false },
             instructions: { value: '' },
-            // 0.30.0: the ids of the MCP Client, Skill and Knowledge nodes. "[]" makes Node-RED map them
-            // when nodes are copied or imported, as it does for a Catch node's. Undefined: saved before.
+            // The ids of the MCP Client, Skill and Knowledge nodes. "[]" makes Node-RED map them
+            // when nodes are copied or imported, as it does for a Catch node's.
             tools:        { value: [], type: '*[]', validate: v => Array.isArray(v) && v.every(id => isResource(RED.nodes.node(id))) },
             input:        { value: 'payload' },
             inputType:    { value: 'msg' },
@@ -462,9 +461,9 @@
             tabs.addTab({ id: 'ftb-agent-tab-tools', label: 'Tools' });
             tabs.addTab({ id: 'ftb-agent-tab-context', label: 'Skills & knowledge' });
             this._chosenTools = resourceLists(node);
-            // A node saved before the field existed runs with it on: show that, or Done would turn it off.
+            // A node without the field (made by hand) runs with it on: show that, or Done would turn it off.
             if (node.prefixTime === undefined) $('#node-input-prefixTime').prop('checked', true);
-            // A node saved before 0.27.0 has no choice saved, and runs with it on.
+            // The same for a node without this field.
             $('#node-input-readResults').prop('checked', node.readResults !== false);
             $('#node-input-input').typedInput({ default: 'msg', types: ['msg', 'flow', 'global', 'str'],
                 typeField: '#node-input-inputType' });

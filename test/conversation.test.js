@@ -162,31 +162,31 @@ describe('lib/conversation', function () {
         const { turns, conv, store, answer } = setup({});
         const say = (caller, line) => conv.submit({ thread: 'mcp', text: line, msg: { n: line }, caller,
             emit: m => turns.push(m), event: () => {} });
-        say('fredrik', 'mine');
-        say('peggy', 'hers');
+        say('alex', 'mine');
+        say('robin', 'hers');
         await settle();
         assert.deepStrictEqual(turns.map(m => [m.payload, m.conversation.caller, m.conversation.key]),
-            [['mine', 'fredrik', 'fredrik:mcp'], ['hers', 'peggy', 'peggy:mcp']]);
-        assert.ok(conv.isOpen('mcp', 'fredrik') && conv.isOpen('mcp', 'peggy'));
+            [['mine', 'alex', 'alex:mcp'], ['hers', 'robin', 'robin:mcp']]);
+        assert.ok(conv.isOpen('mcp', 'alex') && conv.isOpen('mcp', 'robin'));
         await answer(turns[1], 'to her');
-        assert.ok(conv.isOpen('mcp', 'fredrik') && !conv.isOpen('mcp', 'peggy'));
+        assert.ok(conv.isOpen('mcp', 'alex') && !conv.isOpen('mcp', 'robin'));
         await answer(turns[0], 'to him');
-        say('peggy', 'again');
+        say('robin', 'again');
         await settle();
         assert.deepStrictEqual(turns[2].conversation.history.map(x => x.content), ['hers', 'to her']);
-        assert.ok(store.data.has('ftb-agents:session:fredrik:mcp') && store.data.has('ftb-agents:session:peggy:mcp'));
-        await conv.reset('mcp', 'peggy');
-        assert.ok(store.data.has('ftb-agents:conversation:fredrik:mcp'));
-        assert.ok(!store.data.has('ftb-agents:conversation:peggy:mcp'));
+        assert.ok(store.data.has('ftb-agents:session:alex:mcp') && store.data.has('ftb-agents:session:robin:mcp'));
+        await conv.reset('mcp', 'robin');
+        assert.ok(store.data.has('ftb-agents:conversation:alex:mcp'));
+        assert.ok(!store.data.has('ftb-agents:conversation:robin:mcp'));
     });
 
     it('a message without a thread is a turn at once, without memory, and keeps the caller', async function () {
         const { turns, conv } = setup({});
         conv.submit({ thread: '', text: 'q', msg: { conversation: { stale: true } }, sub: 'u', emit: m => turns.push(m), event: () => {} });
-        conv.submit({ thread: '', text: 'r', msg: {}, caller: 'fredrik', emit: m => turns.push(m), event: () => {} });
+        conv.submit({ thread: '', text: 'r', msg: {}, caller: 'alex', emit: m => turns.push(m), event: () => {} });
         assert.deepStrictEqual(turns.map(m => [m.payload, m.conversation]), [
             ['q', { thread: '', caller: 'u', memory: false, history: [] }],
-            ['r', { thread: '', caller: 'fredrik', memory: false, history: [] }]]);
+            ['r', { thread: '', caller: 'alex', memory: false, history: [] }]]);
         assert.deepStrictEqual(await conv.complete(turns[1]), { written: false, closed: false });
     });
 });

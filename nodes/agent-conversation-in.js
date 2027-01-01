@@ -8,7 +8,7 @@
 // msg.topic "note": the text was sent to the person without the agent (a notification); it is laid
 // in front of the thread's next turn instead of starting one.
 //
-// The turn carries the Conversation it belongs to (msg.conversation.source, 0.24.0): a Conversation Out
+// The turn carries the Conversation it belongs to (msg.conversation.source): a Conversation Out
 // of another one passes it over, so one answer output can be wired to every channel's Conversation Out.
 
 const { inputText } = require('./agent');

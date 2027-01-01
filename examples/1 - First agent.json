@@ -1,0 +1,243 @@
+[
+    {
+        "id": "7d74cfcddc17d0ef",
+        "type": "tab",
+        "label": "First agent",
+        "disabled": false,
+        "info": "A question in, an answer out, and a conversation that is remembered."
+    },
+    {
+        "id": "06d636537e276405",
+        "type": "comment",
+        "z": "7d74cfcddc17d0ef",
+        "name": "Start here: a first agent (open me)",
+        "info": "An agent that answers questions and remembers the conversation.\n\n1. Open the **Assistant** node, then its *Model* (the pencil): set the base URL of an OpenAI-compatible endpoint (OpenAI, LiteLLM, Ollama with `/v1`, …), the model's name and the API key.\n2. Deploy.\n3. Press the first inject, then the second: it is a follow-up that only makes sense with the history. *Start over* clears it.\n\n**Conversation In** gives the turn its history, and **Conversation Out** writes the answer to it. `msg.sessionId` says which conversation a message belongs to; here it is always `demo`. Without the two Conversation nodes the agent answers each question on its own.",
+        "x": 210,
+        "y": 40,
+        "wires": []
+    },
+    {
+        "id": "f560f34ed3494a89",
+        "type": "ftb-agent-model",
+        "name": "My model",
+        "baseUrl": "https://api.openai.com/v1",
+        "model": "",
+        "temperature": "",
+        "maxTokens": "",
+        "retries": "3",
+        "sendMetadata": false
+    },
+    {
+        "id": "204276ee384aafe2",
+        "type": "ftb-agent-conversation",
+        "name": "Demo conversation",
+        "caller": "demo",
+        "callerType": "str",
+        "memory": true,
+        "maxTurns": "20",
+        "ttlHours": "24",
+        "idleMinutes": "0",
+        "dayBoundary": false,
+        "resetWith": "^/new$",
+        "batchMs": "0",
+        "timeout": "330",
+        "protocol": false,
+        "protocolText": "",
+        "resetText": "",
+        "language": "en"
+    },
+    {
+        "id": "52f647c4ea9b03a2",
+        "type": "inject",
+        "z": "7d74cfcddc17d0ef",
+        "name": "A question",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "sessionId",
+                "v": "demo",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "What is Node-RED? Answer in two sentences.",
+        "payloadType": "str",
+        "x": 150,
+        "y": 100,
+        "wires": [
+            [
+                "0a4219b108f06001"
+            ]
+        ]
+    },
+    {
+        "id": "2c19250cd6895a17",
+        "type": "inject",
+        "z": "7d74cfcddc17d0ef",
+        "name": "A follow-up",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "sessionId",
+                "v": "demo",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "Who made it, and when?",
+        "payloadType": "str",
+        "x": 150,
+        "y": 140,
+        "wires": [
+            [
+                "0a4219b108f06001"
+            ]
+        ]
+    },
+    {
+        "id": "04e78a82ce8acea9",
+        "type": "inject",
+        "z": "7d74cfcddc17d0ef",
+        "name": "Start over",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "sessionId",
+                "v": "demo",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "/new",
+        "payloadType": "str",
+        "x": 150,
+        "y": 180,
+        "wires": [
+            [
+                "0a4219b108f06001"
+            ]
+        ]
+    },
+    {
+        "id": "0a4219b108f06001",
+        "type": "ftb-agent-conversation-in",
+        "z": "7d74cfcddc17d0ef",
+        "name": "",
+        "conversation": "204276ee384aafe2",
+        "text": "payload",
+        "textType": "msg",
+        "thread": "sessionId",
+        "threadType": "msg",
+        "instruction": "",
+        "x": 350,
+        "y": 140,
+        "wires": [
+            [
+                "fbfcee89f8f2ce77"
+            ],
+            [
+                "62d72a26892d0084"
+            ]
+        ]
+    },
+    {
+        "id": "fbfcee89f8f2ce77",
+        "type": "ftb-agent",
+        "z": "7d74cfcddc17d0ef",
+        "name": "Assistant",
+        "model": "f560f34ed3494a89",
+        "identity": "",
+        "instructions": "You are a helpful assistant. Answer briefly and in plain text.",
+        "tools": [],
+        "input": "payload",
+        "inputType": "msg",
+        "maxSteps": "10",
+        "timeout": "120",
+        "capChars": "40000",
+        "readResults": true,
+        "prefixTime": true,
+        "toolSearch": "auto",
+        "toolSearchChars": "12000",
+        "toolSearchNames": false,
+        "approveWith": "",
+        "approvalMinutes": "15",
+        "approvalWait": "60",
+        "confirmText": "",
+        "onError": "output",
+        "x": 550,
+        "y": 120,
+        "wires": [
+            [
+                "2d75284a15d09606"
+            ],
+            [],
+            []
+        ]
+    },
+    {
+        "id": "2d75284a15d09606",
+        "type": "ftb-agent-conversation-out",
+        "z": "7d74cfcddc17d0ef",
+        "name": "",
+        "conversation": "204276ee384aafe2",
+        "x": 750,
+        "y": 120,
+        "wires": [
+            [
+                "e2520e454b1c943e"
+            ]
+        ]
+    },
+    {
+        "id": "e2520e454b1c943e",
+        "type": "debug",
+        "z": "7d74cfcddc17d0ef",
+        "name": "Answer",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 930,
+        "y": 120,
+        "wires": []
+    },
+    {
+        "id": "62d72a26892d0084",
+        "type": "debug",
+        "z": "7d74cfcddc17d0ef",
+        "name": "Channel events",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 570,
+        "y": 180,
+        "wires": []
+    }
+]
