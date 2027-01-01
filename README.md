@@ -66,6 +66,7 @@ Every node has help in the editor's sidebar. The details are here:
 - [Dispatcher](https://github.com/flic/node-red-contrib-agents/blob/main/docs/dispatcher.md): router and orchestrator
 - [Trace](https://github.com/flic/node-red-contrib-agents/blob/main/docs/trace.md)
 - [An agent behind LiteLLM's MCP gateway](https://github.com/flic/node-red-contrib-agents/blob/main/docs/litellm-gateway.md)
+- [Changelog](https://github.com/flic/node-red-contrib-agents/blob/main/CHANGELOG.md)
 
 ## Before you let it loose
 
