@@ -4,14 +4,14 @@
         "type": "tab",
         "label": "Tools and approval",
         "disabled": false,
-        "info": "Flows as tools for an agent, where one tool waits for a person."
+        "info": "Tools from an MCP server, where one of them waits for a person."
     },
     {
         "id": "9d6e33e08d1cfd59",
         "type": "comment",
         "z": "dd881cb17919f036",
         "name": "Tools and approval (open me)",
-        "info": "**Needs `@frtnbach/node-red-contrib-mcp-server`** from the palette, which turns flows into tools.\n\nThree small flows at the bottom are tools on a local MCP server, a shopping list. The **MCP Client** offers them to the agent, which calls them in this Node-RED without a token. `empty_list` is marked *Confirm*: the agent cannot call it until a person has said yes.\n\n1. Open the **Shopping agent** node, then its *Model* (the pencil): set the base URL of an OpenAI-compatible endpoint (OpenAI, LiteLLM, Ollama with `/v1`, …), the model's name and the API key.\n2. Deploy.\n3. Press *Add milk and eggs*, then *What is on the list?*.\n4. Press *Empty the list*. The request comes out on the agent's third output. Press *Approve* or *Refuse* within a minute. A real flow would send a notification with two buttons instead.\n\nThe MCP server's Server URL and identity provider are only for callers from outside. They are placeholders here: outside calls are refused, a warning says that the identity provider was not found, and the agent does not need either.",
+        "info": "An agent with tools from an MCP server on the internet: Microsoft Learn, which is open to anyone and needs no key. It only searches and reads documentation.\n\nOpen the **MCP Client** to see what the agent may do with its three tools:\n\n- `microsoft_docs_search` is approved: the agent calls it when it needs to.\n- `microsoft_docs_fetch` is approved and marked *Confirm*: each call waits until a person has said yes. Here it only reads a page; in a flow of your own, mark the tools that change something.\n- `microsoft_code_sample_search` is not approved: the agent never sees it.\n\n1. Open the **Documentation assistant** node, then its *Model* (the pencil): set the base URL of an OpenAI-compatible endpoint (OpenAI, LiteLLM, Ollama with `/v1`, …), the model's name and the API key.\n2. Deploy.\n3. Press *Search*. The answer comes without asking.\n4. Press *Read a page*. The request comes out on the agent's third output, with the tool and its arguments. Press *Approve* or *Refuse* within a minute. A real flow would send a notification with two buttons instead.\n\nWhat the agent searches for is sent to Microsoft.",
         "x": 190,
         "y": 40,
         "wires": []
@@ -28,34 +28,12 @@
         "sendMetadata": false
     },
     {
-        "id": "6442892adf552028",
-        "type": "ftb-mcp-server",
-        "name": "Shopping list",
-        "path": "shopping-example",
-        "serverUrl": "http://localhost:1880",
-        "filterHost": false,
-        "allowedOrigins": "",
-        "serverName": "shopping-list",
-        "instructions": "One shared shopping list.",
-        "toolSearch": false,
-        "skillsEnabled": false,
-        "skill": "",
-        "issuerUrl": "https://id.example.com",
-        "extraScopes": "",
-        "audience": "",
-        "tokenCacheTTL": 300,
-        "localDebugGroups": "",
-        "requiredClaim": "sub",
-        "requiredValue": "",
-        "requiredScope": ""
-    },
-    {
         "id": "8e4a3f86b6463fc1",
         "type": "ftb-agent-mcp-server",
-        "name": "Shopping list (local)",
-        "connection": "local",
-        "provider": "6442892adf552028",
-        "url": "",
+        "name": "Microsoft Learn",
+        "connection": "remote",
+        "provider": "",
+        "url": "https://learn.microsoft.com/api/mcp",
         "auth": "none",
         "identitySource": "agent",
         "identity": "",
@@ -63,13 +41,13 @@
         "user": "conversation.caller",
         "timeout": "60",
         "cacheSeconds": "300",
-        "unsaidWorld": "closed"
+        "unsaidWorld": ""
     },
     {
         "id": "90a305c0f66a82f9",
         "type": "inject",
         "z": "dd881cb17919f036",
-        "name": "Add milk and eggs",
+        "name": "Search",
         "props": [
             {
                 "p": "payload"
@@ -80,9 +58,9 @@
         "once": false,
         "onceDelay": 0.1,
         "topic": "",
-        "payload": "Add milk and eggs to the shopping list.",
+        "payload": "Search the documentation: what is a record in C#? Answer in two sentences.",
         "payloadType": "str",
-        "x": 150,
+        "x": 130,
         "y": 100,
         "wires": [
             [
@@ -94,7 +72,7 @@
         "id": "0de6bb75c1530c9b",
         "type": "inject",
         "z": "dd881cb17919f036",
-        "name": "What is on the list?",
+        "name": "Read a page",
         "props": [
             {
                 "p": "payload"
@@ -105,35 +83,10 @@
         "once": false,
         "onceDelay": 0.1,
         "topic": "",
-        "payload": "What is on the shopping list?",
+        "payload": "Read https://learn.microsoft.com/en-us/dotnet/csharp/tour-of-csharp/ and sum it up in three lines.",
         "payloadType": "str",
-        "x": 150,
-        "y": 140,
-        "wires": [
-            [
-                "00dd86afc312f692"
-            ]
-        ]
-    },
-    {
-        "id": "5f64e84f17451936",
-        "type": "inject",
-        "z": "dd881cb17919f036",
-        "name": "Empty the list",
-        "props": [
-            {
-                "p": "payload"
-            }
-        ],
-        "repeat": "",
-        "crontab": "",
-        "once": false,
-        "onceDelay": 0.1,
-        "topic": "",
-        "payload": "Empty the shopping list.",
-        "payloadType": "str",
-        "x": 150,
-        "y": 180,
+        "x": 140,
+        "y": 160,
         "wires": [
             [
                 "00dd86afc312f692"
@@ -144,10 +97,10 @@
         "id": "00dd86afc312f692",
         "type": "ftb-agent",
         "z": "dd881cb17919f036",
-        "name": "Shopping agent",
+        "name": "Documentation assistant",
         "model": "0840af65e0d585a2",
         "identity": "",
-        "instructions": "You keep the shopping list with your tools. Answer briefly.",
+        "instructions": "You answer from the documentation, with your tools. Answer briefly, and name the page you used.",
         "tools": [
             "5bcb7abe34ffa4ad"
         ],
@@ -166,8 +119,8 @@
         "approvalWait": "60",
         "confirmText": "",
         "onError": "output",
-        "x": 400,
-        "y": 140,
+        "x": 410,
+        "y": 120,
         "wires": [
             [
                 "9ad181c400714597"
@@ -193,7 +146,7 @@
         "targetType": "msg",
         "statusVal": "",
         "statusType": "auto",
-        "x": 610,
+        "x": 650,
         "y": 80,
         "wires": []
     },
@@ -210,7 +163,7 @@
         "targetType": "msg",
         "statusVal": "",
         "statusType": "auto",
-        "x": 620,
+        "x": 660,
         "y": 120,
         "wires": []
     },
@@ -233,7 +186,7 @@
         "from": "",
         "to": "",
         "reg": false,
-        "x": 630,
+        "x": 670,
         "y": 160,
         "wires": [
             [
@@ -254,7 +207,7 @@
         "targetType": "msg",
         "statusVal": "",
         "statusType": "auto",
-        "x": 840,
+        "x": 880,
         "y": 160,
         "wires": []
     },
@@ -380,23 +333,22 @@
         "id": "5bcb7abe34ffa4ad",
         "type": "ftb-agent-mcp",
         "z": "dd881cb17919f036",
-        "name": "Shopping list",
+        "name": "Microsoft Learn",
         "server": "8e4a3f86b6463fc1",
         "access": {
             "mode": "approved",
             "allow": [
-                "read_list",
-                "add_item",
-                "empty_list"
+                "microsoft_docs_search",
+                "microsoft_docs_fetch"
             ],
             "known": [
-                "read_list",
-                "add_item",
-                "empty_list"
+                "microsoft_docs_search",
+                "microsoft_docs_fetch",
+                "microsoft_code_sample_search"
             ],
             "always": [],
             "confirm": [
-                "empty_list"
+                "microsoft_docs_fetch"
             ]
         },
         "toolPrefix": "",
@@ -406,173 +358,10 @@
         "instructionsName": "",
         "instructionsDescription": "",
         "serverSkills": true,
-        "x": 630,
+        "x": 660,
         "y": 260,
         "wires": [
             []
         ]
-    },
-    {
-        "id": "a9c1c754e369483a",
-        "type": "ftb-mcp-in",
-        "z": "dd881cb17919f036",
-        "name": "",
-        "mcpServer": "6442892adf552028",
-        "toolName": "read_list",
-        "title": "",
-        "description": "What is on the shopping list.",
-        "inputSchema": "{\"type\":\"object\",\"properties\":{}}",
-        "topic": "",
-        "timeout": "30",
-        "requiredValue": "",
-        "validateArgs": true,
-        "access": "read",
-        "idempotent": false,
-        "x": 130,
-        "y": 380,
-        "wires": [
-            [
-                "aa1f66cdc9638d27"
-            ]
-        ]
-    },
-    {
-        "id": "aa1f66cdc9638d27",
-        "type": "change",
-        "z": "dd881cb17919f036",
-        "name": "The list",
-        "rules": [
-            {
-                "t": "set",
-                "p": "payload",
-                "pt": "msg",
-                "to": "$count($flowContext(\"list\")) > 0 ? $join($flowContext(\"list\"), \", \") : \"The list is empty.\"",
-                "tot": "jsonata"
-            }
-        ],
-        "action": "",
-        "property": "",
-        "from": "",
-        "to": "",
-        "reg": false,
-        "x": 400,
-        "y": 380,
-        "wires": [
-            [
-                "a1bb9c64aa2fc28a"
-            ]
-        ]
-    },
-    {
-        "id": "bd043fbc59d2ee5e",
-        "type": "ftb-mcp-in",
-        "z": "dd881cb17919f036",
-        "name": "",
-        "mcpServer": "6442892adf552028",
-        "toolName": "add_item",
-        "title": "",
-        "description": "Adds one item to the shopping list.",
-        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"item\": {\n      \"type\": \"string\",\n      \"description\": \"What to add\"\n    }\n  },\n  \"required\": [\n    \"item\"\n  ],\n  \"additionalProperties\": false\n}",
-        "topic": "",
-        "timeout": "30",
-        "requiredValue": "",
-        "validateArgs": true,
-        "access": "add",
-        "idempotent": false,
-        "x": 130,
-        "y": 420,
-        "wires": [
-            [
-                "1d78a8a1d70007ab"
-            ]
-        ]
-    },
-    {
-        "id": "1d78a8a1d70007ab",
-        "type": "function",
-        "z": "dd881cb17919f036",
-        "name": "Add to the list",
-        "func": "const list = flow.get('list') || [];\nlist.push(msg.payload.item);\nflow.set('list', list);\nmsg.payload = 'The list is now: ' + list.join(', ');\nreturn msg;",
-        "outputs": 1,
-        "timeout": 0,
-        "noerr": 0,
-        "initialize": "",
-        "finalize": "",
-        "libs": [],
-        "x": 420,
-        "y": 420,
-        "wires": [
-            [
-                "a1bb9c64aa2fc28a"
-            ]
-        ]
-    },
-    {
-        "id": "da54aabe277de0a6",
-        "type": "ftb-mcp-in",
-        "z": "dd881cb17919f036",
-        "name": "",
-        "mcpServer": "6442892adf552028",
-        "toolName": "empty_list",
-        "title": "",
-        "description": "Removes everything from the shopping list.",
-        "inputSchema": "{\"type\":\"object\",\"properties\":{}}",
-        "topic": "",
-        "timeout": "30",
-        "requiredValue": "",
-        "validateArgs": true,
-        "access": "write",
-        "idempotent": false,
-        "x": 130,
-        "y": 460,
-        "wires": [
-            [
-                "53a5d3b43f303001"
-            ]
-        ]
-    },
-    {
-        "id": "53a5d3b43f303001",
-        "type": "change",
-        "z": "dd881cb17919f036",
-        "name": "Empty it",
-        "rules": [
-            {
-                "t": "set",
-                "p": "list",
-                "pt": "flow",
-                "to": "[]",
-                "tot": "json"
-            },
-            {
-                "t": "set",
-                "p": "payload",
-                "pt": "msg",
-                "to": "The list is empty now.",
-                "tot": "str"
-            }
-        ],
-        "action": "",
-        "property": "",
-        "from": "",
-        "to": "",
-        "reg": false,
-        "x": 400,
-        "y": 460,
-        "wires": [
-            [
-                "a1bb9c64aa2fc28a"
-            ]
-        ]
-    },
-    {
-        "id": "a1bb9c64aa2fc28a",
-        "type": "ftb-mcp-out",
-        "z": "dd881cb17919f036",
-        "name": "",
-        "mcpServer": "6442892adf552028",
-        "x": 640,
-        "y": 420,
-        "wires": []
     }
 ]

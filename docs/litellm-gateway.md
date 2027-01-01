@@ -1,6 +1,6 @@
 # An agent behind LiteLLM's MCP gateway, as an MCP tool
 
-The flow is in the example *agent-as-mcp-tool*. It needs `@frtnbach/node-red-contrib-mcp-server`.
+This needs [`@frtnbach/node-red-contrib-mcp-server`](https://github.com/flic/node-red-contrib-mcp-server) for the nodes that offer the agent as a tool.
 
 1. **Agent model:**
    - Base URL `http://litellm:4000/v1`.

@@ -35,8 +35,7 @@ Each has a comment node that explains it.
 | **1 - First agent** | A question, an answer, and a conversation that is remembered |
 | **2 - Skill and knowledge** | What the agent always knows, and what it loads when a task needs it |
 | **3 - Dispatcher and trace** | A model that chooses between specialists, and a log of what happened |
-| **4 - Tools and approval** | Flows as tools, one of which waits for a person's yes (needs [`@frtnbach/node-red-contrib-mcp-server`](https://github.com/flic/node-red-contrib-mcp-server)) |
-| **agent-as-mcp-tool** | An agent behind LiteLLM's MCP gateway, offered as a tool to MCP clients (needs the same package) |
+| **4 - Tools and approval** | Tools from an open MCP server, one of which waits for a person's yes |
 
 ## The nodes
 
@@ -65,7 +64,7 @@ Every node has help in the editor's sidebar. The details are here:
 - [Conversation and memory](https://github.com/flic/node-red-contrib-agents/blob/main/docs/conversation.md)
 - [Dispatcher](https://github.com/flic/node-red-contrib-agents/blob/main/docs/dispatcher.md): router and orchestrator
 - [Trace](https://github.com/flic/node-red-contrib-agents/blob/main/docs/trace.md)
-- [An agent behind LiteLLM's MCP gateway](https://github.com/flic/node-red-contrib-agents/blob/main/docs/litellm-gateway.md)
+- [An agent behind LiteLLM's MCP gateway](https://github.com/flic/node-red-contrib-agents/blob/main/docs/litellm-gateway.md), offered as a tool to MCP clients with [`@frtnbach/node-red-contrib-mcp-server`](https://github.com/flic/node-red-contrib-mcp-server)
 - [Changelog](https://github.com/flic/node-red-contrib-agents/blob/main/CHANGELOG.md)
 
 ## Before you let it loose

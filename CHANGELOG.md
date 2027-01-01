@@ -12,6 +12,6 @@ The first version published on npm.
 - **Dispatcher** and **Dispatcher Out**: a model chooses which agent answers, or asks several and has the answers summed up.
 - **Conversation In** and **Conversation Out**: turns, sessions and memory in a SQLite database.
 - **Trace**: one message per event, and OpenTelemetry.
-- Five example flows.
+- Four example flows.
 
 Earlier versions were never published. Flows saved by them may need their nodes opened and saved by 0.39.0 first.
