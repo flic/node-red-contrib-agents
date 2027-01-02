@@ -1,6 +1,6 @@
 {
   "name": "@frtnbach/node-red-contrib-agents",
-  "version": "0.40.0",
+  "version": "0.40.1",
   "description": "LLM agents as Node-RED nodes: any OpenAI-compatible model, tools over MCP with approval, skills, knowledge, conversations with memory, and a dispatcher between agents.",
   "keywords": [
     "node-red",

@@ -45,8 +45,9 @@ done about it: a notification when a person's login has run out, a log of every 
 
 The state is noticed when the flows start and when an agent uses the server; nothing polls it. A state
 is told once, also across deploys, and a server that works from the start is not news. The tool's
-answer is never sent, only its length, as in the Trace node, but `args` are what the model wrote and may
-be personal.
+answer is not sent, only its length, as in the Trace node. A call that failed is the exception: `error` is
+what the tool answered, or why no answer came, at most 200 characters. That text and `args`, which the
+model wrote, may be personal.
 
 **Knowledge.** A Knowledge node is what the agent should always know: the people it serves, the
 home, the platform. Where a skill is loaded when a task needs it, knowledge is in every system

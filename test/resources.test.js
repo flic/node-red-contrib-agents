@@ -97,8 +97,20 @@ describe('lib/client-events', function () {
         await s.call('err', {});
         await assert.rejects(s.call('bad', undefined), /no answer/);
         assert.deepStrictEqual(log, ['down', '+ok', { tool: 'ok', args: { q: 1 }, ok: true, chars: 6 }, '-ok',
-            '+err', { tool: 'err', args: {}, ok: false, chars: 6 }, '-err',
+            '+err', { tool: 'err', args: {}, ok: false, error: 'secret', chars: 6 }, '-err',
             '+bad', { tool: 'bad', args: {}, ok: false, error: 'no answer', chars: 0 }, '-bad']);
+    });
+
+    it('gives the reason a tool answered with, on one line and at most 200 characters, and none when it gave none', async function () {
+        const seen = [];
+        const answers = { long: [{ type: 'text', text: 'x'.repeat(500) }], lines: [{ type: 'text', text: ' No lamp\n  matches ' }], none: [] };
+        const s = watched({ call: async n => ({ isError: true, content: answers[n] }) },
+            { begin: () => () => {}, called: c => seen.push(c) });
+        for (const n of ['long', 'lines', 'none']) await s.call(n, {});
+        assert.strictEqual(seen[0].error, 'x'.repeat(199) + '…');
+        assert.strictEqual(seen[0].chars, 500);
+        assert.strictEqual(seen[1].error, 'No lamp matches');
+        assert.ok(!('error' in seen[2]));
     });
 });
 

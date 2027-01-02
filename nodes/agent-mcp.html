@@ -94,8 +94,9 @@
         <code>unreviewed</code>, their names.</dd>
         <dt>call</dt><dd>An agent called a tool: <code>agent</code>, <code>caller</code>,
         <code>tool</code>, <code>args</code>, <code>ok</code>, <code>chars</code>, <code>ms</code>, and
-        <code>error</code> when no answer came. The answer itself is never sent, but <code>args</code> are
-        what the model wrote, and may be personal.</dd>
+        <code>error</code> when it failed: what the tool answered, or why no answer came, at most 200
+        characters. Other answers are not sent. <code>args</code>, which the model wrote, and
+        <code>error</code> may be personal.</dd>
     </dl>
 
     <h3>Tools</h3>

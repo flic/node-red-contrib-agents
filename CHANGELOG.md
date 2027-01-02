@@ -2,6 +2,10 @@
 
 Changes that matter to whoever uses the nodes. Until 1.0, a minor version (0.x.0) may change how a saved node works; it is then marked **Breaking** here.
 
+## 0.40.1
+
+- **MCP Client**: `error` in a `call` event also holds the text of an error the tool itself answered with, at most 200 characters. Before, it was only there when no answer came. The text may be personal.
+
 ## 0.40.0
 
 The first version published on npm.
